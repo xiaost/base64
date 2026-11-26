@@ -477,7 +477,8 @@ func TestDecodeFinalQuantum(t *testing.T) {
 // in the stdlib because output trails input; it must work here too,
 // where kernels never re-read chars that earlier output replaced. The
 // decoded bytes are alphanumeric, valid chars in every alphabet here, so
-// such a re-read would decode them instead of stopping.
+// such a re-read would decode them instead of stopping. With dst ahead
+// of src the stdlib corrupts its own input; the result must still match.
 func TestDecodeInPlace(t *testing.T) {
 	r := rand.New(rand.NewSource(12))
 	raw := make([]byte, 200)
@@ -496,6 +497,20 @@ func TestDecodeInPlace(t *testing.T) {
 				// leave junk there.
 				if gn != wn || gerr != werr || !bytes.Equal(got[:gn], want[:wn]) {
 					t.Fatalf("%s n=%d k=%d: in-place Decode = (%d, %v), want (%d, %v)", p.name, n, k, gn, gerr, wn, werr)
+				}
+			}
+			// dst starting inside src: the stdlib overwrites chars it has
+			// yet to read, so the exact (corrupt) result depends on its
+			// read/write order, which only the stdlib itself reproduces.
+			for _, k := range []int{1, 2, 3, 13} {
+				m := p.std.DecodedLen(len(enc))
+				want := make([]byte, max(len(enc), k+m))
+				copy(want, enc)
+				got := bytes.Clone(want)
+				wn, werr := p.std.Decode(want[k:k+m], want[:len(enc)])
+				gn, gerr := p.our.Decode(got[k:k+m], got[:len(enc)])
+				if gn != wn || gerr != werr || !bytes.Equal(got[k:k+gn], want[k:k+wn]) {
+					t.Fatalf("%s n=%d k=-%d: overlapping Decode = (%d, %v), want (%d, %v)", p.name, n, k, gn, gerr, wn, werr)
 				}
 			}
 			// equals63 panics in the stdlib's AppendDecode too; see

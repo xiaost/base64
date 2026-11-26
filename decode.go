@@ -16,7 +16,7 @@ func (e *Encoding) Decode(dst, src []byte) (n int, err error) {
 	if len(src) == 0 {
 		return 0, nil
 	}
-	if e.dec == nil || len(src) < e.dec.MinDecode() {
+	if e.dec == nil || len(src) < e.dec.MinDecode() || startsInside(dst, src) {
 		return e.std.Decode(dst, src)
 	}
 	// Keep a final padded quantum out of the kernel for decodeFinal.
@@ -45,6 +45,17 @@ func (e *Encoding) Decode(dst, src []byte) (n int, err error) {
 		}
 	}
 	return n, err
+}
+
+// startsInside reports whether dst starts within src past its first
+// byte. Output then overtakes input and overwrites chars before they are
+// read; only the stdlib's own read/write order gives its result.
+func startsInside(dst, src []byte) bool {
+	if len(dst) == 0 {
+		return false
+	}
+	d, s := uintptr(unsafe.Pointer(&dst[0])), uintptr(unsafe.Pointer(&src[0]))
+	return d > s && d < s+uintptr(len(src))
 }
 
 // nlWin bounds the search for a newline after a kernel stop: the byte
