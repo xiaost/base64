@@ -528,6 +528,57 @@ func TestDecodeInPlace(t *testing.T) {
 	}
 }
 
+// A too-short dst makes the stdlib's Encode panic with an index into the
+// whole dst after writing what fits; the same panic value and partial
+// output must come out here, whether or not SIMD would have run.
+func TestEncodeShortDstPanicValue(t *testing.T) {
+	r := rand.New(rand.NewSource(13))
+	raw := make([]byte, 130)
+	r.Read(raw)
+	run := func(encode func(dst, src []byte), m int, src []byte) (dst []byte, v any) {
+		dst = make([]byte, m)
+		defer func() { v = recover() }()
+		encode(dst, src)
+		return dst, nil
+	}
+	for _, p := range pairs() {
+		for _, n := range []int{11, 12, 13, 23, 24, 25, 47, 48, 49, 72, 100, 130} {
+			for m := 0; m < p.std.EncodedLen(n); m++ {
+				wd, wv := run(p.std.Encode, m, raw[:n])
+				gd, gv := run(p.our.Encode, m, raw[:n])
+				if fmt.Sprint(gv) != fmt.Sprint(wv) || !bytes.Equal(gd, wd) {
+					t.Fatalf("%s n=%d dst=%d: panic %v, want %v", p.name, n, m, gv, wv)
+				}
+			}
+		}
+	}
+}
+
+// Encoding between overlapping buffers gives whatever the stdlib's write
+// order makes of it; it must give exactly that here. With src at the tail
+// of dst, output trails input and the result is the plain encoding.
+func TestEncodeOverlap(t *testing.T) {
+	r := rand.New(rand.NewSource(14))
+	for _, p := range pairs()[:4] {
+		for _, n := range []int{12, 24, 25, 48, 49, 100, 300} {
+			el := p.std.EncodedLen(n)
+			tail := n - el // dst-src offset that puts src at the tail of dst
+			for _, off := range []int{-el, tail - 1, tail, tail + 1, -1, 0, 1, 4, n} {
+				base := n + el
+				buf := make([]byte, 2*base+el)
+				r.Read(buf)
+				want, got := bytes.Clone(buf), bytes.Clone(buf)
+				so, do := base, base+off
+				p.std.Encode(want[do:do+el], want[so:so+n])
+				p.our.Encode(got[do:do+el], got[so:so+n])
+				if !bytes.Equal(got, want) {
+					t.Fatalf("%s n=%d dst-src=%d: overlapping Encode differs", p.name, n, off)
+				}
+			}
+		}
+	}
+}
+
 // Decoding into a dst sized exactly to the output (which is smaller than
 // DecodedLen for padded input) must work like the stdlib.
 func TestDecodeExactDst(t *testing.T) {

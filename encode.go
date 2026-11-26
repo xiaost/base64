@@ -15,14 +15,29 @@ func (e *Encoding) Encode(dst, src []byte) {
 	if len(src) == 0 {
 		return
 	}
+	// A short dst panics in the stdlib at an index into the whole dst, and
+	// overlapping buffers give a result that depends on its write order;
+	// leave both to the stdlib.
 	if e.enc != nil && len(src) >= simd.MinEncode {
-		nd, ns := e.enc.Encode(dst, src)
-		dst, src = dst[nd:], src[ns:]
-		if len(src) == 0 {
+		if need := e.std.EncodedLen(len(src)); len(dst) >= need && !clobbers(dst[:need], src) {
+			nd, ns := e.enc.Encode(dst, src)
+			if ns < len(src) {
+				e.std.Encode(dst[nd:], src[ns:])
+			}
 			return
 		}
 	}
 	e.std.Encode(dst, src)
+}
+
+// clobbers reports whether encoding src into dst may overwrite input
+// before it is read: the two overlap, other than with dst starting and
+// ending no later than src (src at the tail of dst), where output always
+// trails input.
+func clobbers(dst, src []byte) bool {
+	d, s := uintptr(unsafe.Pointer(&dst[0])), uintptr(unsafe.Pointer(&src[0]))
+	de, se := d+uintptr(len(dst)), s+uintptr(len(src))
+	return d < se && s < de && !(d <= s && de <= se)
 }
 
 // AppendEncode appends the base64 encoded src to dst and returns the
