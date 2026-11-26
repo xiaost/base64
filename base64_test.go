@@ -305,6 +305,37 @@ func appendDecodeBoth(t *testing.T, p pair, pre []byte, enc string) {
 	}
 }
 
+func TestEncodingValueMethods(t *testing.T) {
+	for _, p := range pairs() {
+		t.Run(p.name, func(t *testing.T) {
+			value := func() Encoding { return *p.our }
+			stdValue := func() stdb64.Encoding { return *p.std }
+			variants := []pair{
+				{"raw", value().WithPadding(NoPadding), stdValue().WithPadding(stdb64.NoPadding)},
+				{"padding", value().WithPadding('!'), stdValue().WithPadding('!')},
+				{"strict", value().Strict(), stdValue().Strict()},
+				p,
+			}
+			for _, v := range variants {
+				if v.our.enc != p.our.enc || v.our.dec != p.our.dec {
+					t.Fatalf("%s: SIMD encoder/decoder not carried over", v.name)
+				}
+				for _, n := range []int{1, 100} {
+					src := bytes.Repeat([]byte{0xa5}, n)
+					want := v.std.EncodeToString(src)
+					if got := v.our.EncodeToString(src); got != want {
+						t.Fatalf("%s: EncodeToString(%d bytes) = %q, want %q", v.name, n, got, want)
+					}
+					decodeBoth(t, v, want)
+				}
+				for _, in := range []string{"QB==", "QB", "QB!!"} {
+					decodeBoth(t, v, in)
+				}
+			}
+		})
+	}
+}
+
 // Invalid constructor arguments must panic exactly like the stdlib.
 func TestConstructorPanics(t *testing.T) {
 	for _, alpha := range []string{

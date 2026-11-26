@@ -64,19 +64,17 @@ func wrap(std *base64.Encoding, alphabet string, pad rune) *Encoding {
 // character, or NoPadding to disable padding. Like encoding/base64, it
 // panics if the padding character is '\r', '\n', not a single byte, or
 // part of the alphabet.
-func (e *Encoding) WithPadding(padding rune) *Encoding {
-	e2 := *e
-	e2.std = e.std.WithPadding(padding)
-	e2.pad = padding
-	return &e2
+func (e Encoding) WithPadding(padding rune) *Encoding {
+	e.std = e.std.WithPadding(padding)
+	e.pad = padding
+	return &e
 }
 
 // Strict creates a duplicate of enc updated with strict decoding enabled:
 // trailing padding bits must be zero.
-func (e *Encoding) Strict() *Encoding {
-	e2 := *e
-	e2.std = e.std.Strict()
-	return &e2
+func (e Encoding) Strict() *Encoding {
+	e.std = e.std.Strict()
+	return &e
 }
 
 var (
