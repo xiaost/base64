@@ -86,5 +86,5 @@ func (e *encoder) Close() error {
 // padding across reads; stream reads are typically small enough that SIMD
 // would not help.
 func NewDecoder(enc *Encoding, r io.Reader) io.Reader {
-	return base64.NewDecoder(enc.std, r)
+	return base64.NewDecoder(enc.stdEnc(), r)
 }

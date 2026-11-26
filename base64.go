@@ -67,7 +67,7 @@ func wrap(std *base64.Encoding, alphabet string, pad rune) *Encoding {
 // panics if the padding character is '\r', '\n', not a single byte, or
 // part of the alphabet.
 func (e Encoding) WithPadding(padding rune) *Encoding {
-	e.std = e.std.WithPadding(padding)
+	e.std = e.stdEnc().WithPadding(padding)
 	e.pad = padding
 	return &e
 }
@@ -75,7 +75,7 @@ func (e Encoding) WithPadding(padding rune) *Encoding {
 // Strict creates a duplicate of enc updated with strict decoding enabled:
 // trailing padding bits must be zero.
 func (e Encoding) Strict() *Encoding {
-	e.std = e.std.Strict()
+	e.std = e.stdEnc().Strict()
 	e.strict = true
 	return &e
 }
@@ -94,8 +94,21 @@ var (
 
 // EncodedLen returns the length in bytes of the base64 encoding of an
 // input buffer of length n.
-func (e *Encoding) EncodedLen(n int) int { return e.std.EncodedLen(n) }
+func (e *Encoding) EncodedLen(n int) int { return e.stdEnc().EncodedLen(n) }
 
 // DecodedLen returns the maximum length in bytes of the decoded data
 // corresponding to n bytes of base64-encoded data.
-func (e *Encoding) DecodedLen(n int) int { return e.std.DecodedLen(n) }
+func (e *Encoding) DecodedLen(n int) int { return e.stdEnc().DecodedLen(n) }
+
+// zeroStd backs the zero Encoding, which has no std and must behave like
+// encoding/base64's zero Encoding (NUL alphabet, NUL padding).
+var zeroStd base64.Encoding
+
+// stdEnc returns e.std, or zeroStd for the zero Encoding. Only paths that
+// the zero Encoding reaches need it: e.enc and e.dec are nil there.
+func (e *Encoding) stdEnc() *base64.Encoding {
+	if e.std == nil {
+		return &zeroStd
+	}
+	return e.std
+}

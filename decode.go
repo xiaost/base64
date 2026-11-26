@@ -17,7 +17,7 @@ func (e *Encoding) Decode(dst, src []byte) (n int, err error) {
 		return 0, nil
 	}
 	if e.dec == nil || len(src) < e.dec.MinDecode() || startsInside(dst, src) {
-		return e.std.Decode(dst, src)
+		return e.stdEnc().Decode(dst, src)
 	}
 	// Keep a final padded quantum out of the kernel for decodeFinal.
 	end := len(src)

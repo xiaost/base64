@@ -27,7 +27,7 @@ func (e *Encoding) Encode(dst, src []byte) {
 			return
 		}
 	}
-	e.std.Encode(dst, src)
+	e.stdEnc().Encode(dst, src)
 }
 
 // clobbers reports whether encoding src into dst may overwrite input

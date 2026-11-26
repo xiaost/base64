@@ -4,6 +4,7 @@ import (
 	"bytes"
 	stdb64 "encoding/base64"
 	"fmt"
+	"io"
 	"math/rand"
 	"strings"
 	"testing"
@@ -526,6 +527,57 @@ func TestDecodeInPlace(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The zero Encoding behaves like encoding/base64's: a NUL alphabet and
+// NUL padding, with every byte decoding as 0.
+func TestZeroEncoding(t *testing.T) {
+	var ours Encoding
+	var std stdb64.Encoding
+	src := []byte("hello, world!")
+	check := func(name string, got, want any) {
+		t.Helper()
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
+	}
+	check("EncodeToString", ours.EncodeToString(src), std.EncodeToString(src))
+	check("EncodedLen", ours.EncodedLen(13), std.EncodedLen(13))
+	check("DecodedLen", ours.DecodedLen(13), std.DecodedLen(13))
+	check("AppendEncode", ours.AppendEncode([]byte("x"), src), std.AppendEncode([]byte("x"), src))
+	// Trailing NULs are padding to AppendDecode's sizing but decode as
+	// data, so it panics like equals63 does; so must ours.
+	try := func(f func() ([]byte, error)) (s string) {
+		defer func() {
+			if v := recover(); v != nil {
+				s = fmt.Sprint("panic: ", v)
+			}
+		}()
+		b, err := f()
+		return fmt.Sprint(b, err)
+	}
+	for _, in := range []string{"", "AAAA", "QUJD\n==\x00", strings.Repeat("QUJD", 40)} {
+		check("DecodeString "+in, try(func() ([]byte, error) { return ours.DecodeString(in) }),
+			try(func() ([]byte, error) { return std.DecodeString(in) }))
+		check("AppendDecode "+in, try(func() ([]byte, error) { return ours.AppendDecode(nil, []byte(in)) }),
+			try(func() ([]byte, error) { return std.AppendDecode(nil, []byte(in)) }))
+	}
+	check("WithPadding", ours.WithPadding(NoPadding).EncodeToString(src), std.WithPadding(stdb64.NoPadding).EncodeToString(src))
+	// Every byte is in the zero alphabet, so any other padding panics.
+	check("WithPadding panic", fmt.Sprint(panics(func() { ours.WithPadding('*') })), fmt.Sprint(panics(func() { std.WithPadding('*') })))
+	gb, gerr := ours.Strict().DecodeString("QB==")
+	wb, werr := std.Strict().DecodeString("QB==")
+	check("Strict", fmt.Sprint(gb, gerr), fmt.Sprint(wb, werr))
+	var gw, ww bytes.Buffer
+	ge, we := NewEncoder(&ours, &gw), stdb64.NewEncoder(&std, &ww)
+	ge.Write(src)
+	we.Write(src)
+	ge.Close()
+	we.Close()
+	check("NewEncoder", gw.String(), ww.String())
+	gr, _ := io.ReadAll(NewDecoder(&ours, strings.NewReader("QUJD\nRA==")))
+	wr, _ := io.ReadAll(stdb64.NewDecoder(&std, strings.NewReader("QUJD\nRA==")))
+	check("NewDecoder", gr, wr)
 }
 
 // A too-short dst makes the stdlib's Encode panic with an index into the
