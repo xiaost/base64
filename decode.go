@@ -19,13 +19,23 @@ func (e *Encoding) Decode(dst, src []byte) (n int, err error) {
 	if e.dec == nil || len(src) < e.dec.MinDecode() {
 		return e.std.Decode(dst, src)
 	}
-	nd, ns := e.dec.Decode(dst, src)
+	// Keep a final padded quantum out of the kernel for decodeFinal.
+	end := len(src)
+	if e.pad != NoPadding && rune(src[end-1]) == e.pad {
+		end = (end - 1) &^ 3
+	}
+	nd, ns := e.dec.Decode(dst, src[:end])
 	if ns == len(src) {
 		return nd, nil
 	}
 	if len(src)-ns >= e.dec.MinDecode() {
 		// Substantial remainder: maybe stopped by a newline.
 		nd, ns = e.decodeSIMD(dst, src, nd, ns)
+	}
+	if len(src)-ns <= 4 {
+		if d, ok := e.decodeFinal(dst[nd:], src[ns:]); ok {
+			return nd + d, nil
+		}
 	}
 	n, err = e.std.Decode(dst[nd:], src[ns:])
 	n += nd
@@ -121,6 +131,55 @@ func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
 			return nd, ns
 		}
 	}
+}
+
+// decodeFinal decodes src, the last at most 4 chars of the input, if
+// the stdlib would decode it as a final quantum without error: 4
+// alphabet chars, or 2-3 followed by padding (or by nothing, without
+// padding). Otherwise it reports false and writes nothing, leaving src
+// (and any panic for a short dst) to the stdlib.
+func (e *Encoding) decodeFinal(dst, src []byte) (int, bool) {
+	switch len(src) {
+	case 0:
+		return 0, true
+	case 2, 3:
+		if e.pad != NoPadding {
+			return 0, false
+		}
+	case 4:
+		// A pad char that is also in the alphabet decodes as data.
+		if e.pad != NoPadding && rune(src[3]) == e.pad && e.dmap[src[3]] == 0xFF {
+			src = src[:3]
+			if rune(src[2]) == e.pad && e.dmap[src[2]] == 0xFF {
+				src = src[:2]
+			}
+		}
+	default:
+		return 0, false
+	}
+	v0, v1 := e.dmap[src[0]], e.dmap[src[1]]
+	switch len(src) {
+	case 2:
+		// Strict decoding rejects non-zero bits below the last byte.
+		if v0|v1 >= 0x40 || len(dst) < 1 || e.strict && v1&0x0F != 0 {
+			return 0, false
+		}
+		dst[0] = v0<<2 | v1>>4
+		return 1, true
+	case 3:
+		v2 := e.dmap[src[2]]
+		if v0|v1|v2 >= 0x40 || len(dst) < 2 || e.strict && v2&0x03 != 0 {
+			return 0, false
+		}
+		dst[1], dst[0] = v1<<4|v2>>2, v0<<2|v1>>4
+		return 2, true
+	}
+	v2, v3 := e.dmap[src[2]], e.dmap[src[3]]
+	if v0|v1|v2|v3 >= 0x40 || len(dst) < 3 {
+		return 0, false
+	}
+	dst[2], dst[1], dst[0] = v2<<6|v3, v1<<4|v2>>2, v0<<2|v1>>4
+	return 3, true
 }
 
 // AppendDecode appends the base64 decoded src to dst and returns the

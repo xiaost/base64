@@ -21,6 +21,11 @@
 // where the marker char ('/' or '_') is steered to roll[0] with CMEQ+BIT.
 // Trailing 16-char blocks are decoded in-order, packing the four quanta
 // inside each dword and compacting with TBL.
+//
+// Both decoders take any multiple of 4 chars of at least one block: a
+// remainder shorter than a block is decoded by re-running the block that
+// ends there, overlapping chars (and identical output bytes) already
+// decoded. If that block fails, its overlap is not counted as consumed.
 
 #include "textflag.h"
 
@@ -110,8 +115,8 @@ endone:
 	RET
 
 // func decodeNEON(dst, src *byte, n int, lut *byte) int
-// n > 0 and a multiple of 64; returns the number of src bytes consumed
-// (a multiple of 64); writes consumed/4*3 bytes to dst.
+// n >= 64 and a multiple of 4; returns the number of src bytes consumed
+// (a multiple of 4); writes consumed/4*3 bytes to dst.
 TEXT ·decodeNEON(SB), NOSPLIT, $0-40
 	MOVD dst+0(FP), R0
 	MOVD src+8(FP), R1
@@ -125,6 +130,7 @@ TEXT ·decodeNEON(SB), NOSPLIT, $0-40
 	MOVD   $64, R5
 	VDUP   R5, V24.B16
 	MOVD   $0, R4
+	MOVD   $0, R10 // overlap to give back if the last block fails
 
 deloop:
 	VLD4.P 64(R1), [V0.B16, V1.B16, V2.B16, V3.B16]
@@ -173,7 +179,7 @@ deloop:
 	VMOV  V27.D[0], R5
 	VMOV  V27.D[1], R6
 	ORR   R6, R5, R5
-	CBNZ  R5, dedone
+	CBNZ  R5, defail
 
 	// out0 = v0<<2 | v1>>4; out1 = v1<<4 | v2>>2; out2 = v2<<6 | v3
 	VUSHR $4, V5.B16, V28.B16
@@ -186,14 +192,31 @@ deloop:
 
 	ADD  $64, R4
 	SUBS $64, R2, R2
-	BGT  deloop
+	BEQ  dedone
+	CMP  $64, R2
+	BGE  deloop
+
+	// 4..60 chars remain: back up to the 64-char block ending there.
+	MOVD $64, R7
+	SUB  R2, R7, R7    // chars to back up
+	SUB  R7, R1, R1
+	LSR  $2, R7, R8
+	ADD  R8<<1, R8, R8 // bytes to back up
+	SUB  R8, R0, R0
+	SUB  R7, R4, R4
+	MOVD R7, R10
+	MOVD $64, R2
+	B    deloop
+
+defail:
+	ADD R10, R4, R4
 
 dedone:
 	MOVD R4, ret+32(FP)
 	RET
 
 // func decodeNEONFast(dst, src *byte, n int, tab *byte) int
-// n > 0 and a multiple of 16; tab is lo/hi/roll/marker vectors.
+// n >= 16 and a multiple of 4; tab is lo/hi/roll/marker vectors.
 // Whole 64-char blocks use the deinterleaved LD4 loop; trailing 16-char
 // blocks are decoded in-order, packing quanta inside each dword.
 TEXT ·decodeNEONFast(SB), NOSPLIT, $0-40
@@ -248,6 +271,9 @@ dftail:
 	BEQ  dfdone
 	MOVD $decShufN<>(SB), R5
 	VLD1 (R5), [V26.B16]
+	MOVD $0, R10 // overlap to give back if the last block fails
+	CMP  $16, R2
+	BLT  dfover
 
 dftloop:
 	VLD1.P 16(R1), [V0.B16]
@@ -257,7 +283,7 @@ dftloop:
 	VMOV V20.D[0], R5
 	VMOV V20.D[1], R6
 	ORR  R6, R5, R5
-	CBNZ R5, dfdone
+	CBNZ R5, dffail
 
 	// Quanta are in dword lanes [c0,c1,c2,c3]; pack pairs into 12-bit
 	// halves, then halves into a 24-bit group (junk above each field).
@@ -272,7 +298,25 @@ dftloop:
 
 	ADD  $16, R4
 	SUBS $16, R2, R2
-	BGT  dftloop
+	BEQ  dfdone
+	CMP  $16, R2
+	BGE  dftloop
+
+dfover:
+	// 4, 8 or 12 chars remain: back up to the 16-char block ending there.
+	MOVD $16, R7
+	SUB  R2, R7, R7    // chars to back up
+	SUB  R7, R1, R1
+	LSR  $2, R7, R8
+	ADD  R8<<1, R8, R8 // bytes to back up
+	SUB  R8, R0, R0
+	SUB  R7, R4, R4
+	MOVD R7, R10
+	MOVD $16, R2
+	B    dftloop
+
+dffail:
+	ADD R10, R4, R4
 
 dfdone:
 	MOVD R4, ret+32(FP)

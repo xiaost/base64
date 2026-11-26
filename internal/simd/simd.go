@@ -1,7 +1,20 @@
 // Package simd provides SIMD-accelerated base64 block kernels.
 //
-// Kernels process whole blocks only and never touch padding, newlines or
-// invalid bytes; callers must handle the remainder with encoding/base64.
+// Kernels process whole quanta in blocks and never touch padding, newlines
+// or invalid bytes; callers must handle the remainder with encoding/base64.
 // A nil *Encoder / *Decoder means the alphabet or CPU is not supported by
 // the kernels and the caller must fall back entirely.
 package simd
+
+import "unsafe"
+
+// overlaps reports whether a and b share memory. Decoding in place is
+// valid (output trails input), but an overlapping final block would
+// re-read chars that earlier output already replaced.
+func overlaps(a, b []byte) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	pa, pb := uintptr(unsafe.Pointer(&a[0])), uintptr(unsafe.Pointer(&b[0]))
+	return pa < pb+uintptr(len(b)) && pb < pa+uintptr(len(a))
+}

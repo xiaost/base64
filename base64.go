@@ -36,6 +36,8 @@ type Encoding struct {
 	dec  *simd.Decoder // nil: alphabet or CPU unsupported, use std
 	dmap [256]byte     // char -> 6-bit value; 0xFF marks non-alphabet bytes
 	pad  rune
+	// strict mirrors std's strict flag for decodeFinal.
+	strict bool
 }
 
 // NewEncoding returns a new padded Encoding defined by the given alphabet,
@@ -74,6 +76,7 @@ func (e Encoding) WithPadding(padding rune) *Encoding {
 // trailing padding bits must be zero.
 func (e Encoding) Strict() *Encoding {
 	e.std = e.std.Strict()
+	e.strict = true
 	return &e
 }
 

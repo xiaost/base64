@@ -30,6 +30,7 @@ func FuzzDecode(f *testing.F) {
 	f.Add("A\nB\rC=!")
 	f.Add(string(bytes.Repeat([]byte("QUJD"), 40)))
 	f.Add(string(bytes.Repeat(append(bytes.Repeat([]byte("QUJD"), 16), '\n'), 4)))
+	f.Add("QUFBQUFBQUFBQUFBQUFB") // decodes to alphabet chars: in-place re-reads matter
 	f.Fuzz(func(t *testing.T, in string) {
 		for _, p := range fuzzPairs {
 			wb, werr := p.std.DecodeString(in)
@@ -37,6 +38,14 @@ func FuzzDecode(f *testing.F) {
 			if gerr != werr || !bytes.Equal(gb, wb) {
 				t.Fatalf("%s: decode mismatch for %q: (%q, %v) vs (%q, %v)",
 					p.name, in, gb, gerr, wb, werr)
+			}
+			// In place: dst aliases src.
+			want, got := []byte(in), []byte(in)
+			wn, werr := p.std.Decode(want, want)
+			gn, gerr := p.our.Decode(got, got)
+			if gn != wn || gerr != werr || !bytes.Equal(got[:gn], want[:wn]) {
+				t.Fatalf("%s: in-place decode mismatch for %q: (%d, %v) vs (%d, %v)",
+					p.name, in, gn, gerr, wn, werr)
 			}
 		}
 	})

@@ -41,6 +41,7 @@ func pairs() []pair {
 		{"equals63", NewEncoding(equalsAlpha), stdb64.NewEncoding(equalsAlpha)},
 		{"highbytes", NewEncoding(highAlpha), stdb64.NewEncoding(highAlpha)},
 		{"highraw", NewEncoding(highAlpha).WithPadding(NoPadding), stdb64.NewEncoding(highAlpha).WithPadding(stdb64.NoPadding)},
+		{"highpad", StdEncoding.WithPadding(0xFE), stdb64.StdEncoding.WithPadding(0xFE)},
 	}
 }
 
@@ -417,6 +418,96 @@ func TestShortDstPanicValue(t *testing.T) {
 			got := fmt.Sprint(recovered(func() { p.our.Decode(make([]byte, m), enc) }))
 			if got != want {
 				t.Fatalf("%s dst=%d: panic %q, want %q", p.name, m, got, want)
+			}
+		}
+	}
+}
+
+// The final quantum after a SIMD-decoded prefix is decoded in Go when the
+// stdlib would accept it; every other shape must reach the stdlib with
+// the same results, errors and panic values.
+func TestDecodeFinalQuantum(t *testing.T) {
+	finals := []string{
+		"", "QQ==", "QUI=", "QUJD", "QB==", "QUJ=", "QR==", "QUK=",
+		"QQ", "QUI", "QB", "QUJ", "Q", "Q=", "Q==", "Q===", "QQ=", "QQ=A",
+		"====", "A===", "=QQ=", "QQ==\n", "QQ\n==", "QQ==QQ==", "QQ!=", "Q\xffI=",
+	}
+	type result struct {
+		n        int
+		err      error
+		out, val string
+	}
+	run := func(decode func(dst, src []byte) (int, error), m int, in string) (r result) {
+		dst := make([]byte, m)
+		defer func() {
+			if v := recover(); v != nil {
+				r.val = fmt.Sprint(v)
+			}
+		}()
+		r.n, r.err = decode(dst, []byte(in))
+		r.out = string(dst[:r.n])
+		return r
+	}
+	r := rand.New(rand.NewSource(11))
+	raw := make([]byte, 96)
+	r.Read(raw)
+	for _, p := range pairs() {
+		plain := p.std.WithPadding(stdb64.NoPadding).EncodeToString(raw)
+		pad := "="
+		if p.our.pad != NoPadding {
+			pad = string([]byte{byte(p.our.pad)}) // the byte, not its UTF-8
+		}
+		for _, n := range []int{0, 4, 12, 16, 20, 28, 32, 48, 60, 64, 76, 124, 128} {
+			for _, f := range finals {
+				in := plain[:n] + strings.ReplaceAll(f, "=", pad)
+				decodeBoth(t, p, in)
+				full := p.std.DecodedLen(len(in))
+				for m := max(0, full-4); m < full; m++ {
+					want, got := run(p.std.Decode, m, in), run(p.our.Decode, m, in)
+					if got != want {
+						t.Fatalf("%s %q dst=%d: got %+v, want %+v", p.name, in, m, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Decoding in place, with dst at or behind src in the same buffer, works
+// in the stdlib because output trails input; it must work here too,
+// where kernels never re-read chars that earlier output replaced. The
+// decoded bytes are alphanumeric, valid chars in every alphabet here, so
+// such a re-read would decode them instead of stopping.
+func TestDecodeInPlace(t *testing.T) {
+	r := rand.New(rand.NewSource(12))
+	raw := make([]byte, 200)
+	for i := range raw {
+		raw[i] = encodeStd[r.Intn(62)]
+	}
+	for _, p := range pairs() {
+		for n := 0; n <= len(raw); n++ {
+			enc := p.std.EncodeToString(raw[:n])
+			for _, k := range []int{0, 1, 4, 13} {
+				want := []byte(strings.Repeat("\x00", k) + enc)
+				wn, werr := p.std.Decode(want, want[k:])
+				got := []byte(strings.Repeat("\x00", k) + enc)
+				gn, gerr := p.our.Decode(got, got[k:])
+				// Bytes past n are unspecified: the stdlib's 8-byte stores
+				// leave junk there.
+				if gn != wn || gerr != werr || !bytes.Equal(got[:gn], want[:wn]) {
+					t.Fatalf("%s n=%d k=%d: in-place Decode = (%d, %v), want (%d, %v)", p.name, n, k, gn, gerr, wn, werr)
+				}
+			}
+			// equals63 panics in the stdlib's AppendDecode too; see
+			// appendDecodeBoth.
+			var wd, gd []byte
+			var werr, gerr error
+			want, got := []byte(enc), []byte(enc)
+			wp := panics(func() { wd, werr = p.std.AppendDecode(want[:0], want) })
+			gp := panics(func() { gd, gerr = p.our.AppendDecode(got[:0], got) })
+			if gp != wp || gerr != werr || !bytes.Equal(gd, wd) {
+				t.Fatalf("%s n=%d: in-place AppendDecode = (%q, %v, panic %v), want (%q, %v, panic %v)",
+					p.name, n, gd, gerr, gp, wd, werr, wp)
 			}
 		}
 	}

@@ -172,9 +172,10 @@ func (e *Encoder) Encode(dst, src []byte) (nd, ns int) {
 
 // Decode converts whole blocks of src (32 bytes with AVX2, 16 with SSSE3)
 // into blocks of dst (24 / 12 bytes), plus one SSE block for a 16-char
-// remainder the AVX2 loop leaves behind. It stops at the first block
-// containing a byte that is not part of the alphabet (padding, newlines,
-// garbage). It returns the number of bytes written and consumed.
+// remainder the AVX2 loop leaves behind and one overlapping SSE block for
+// a remainder of 1-3 quanta unless dst and src overlap. It stops at the first block containing a
+// byte that is not part of the alphabet (padding, newlines, garbage).
+// It returns the number of bytes written and consumed.
 func (d *Decoder) Decode(dst, src []byte) (nd, ns int) {
 	bin, bout := 16, 12
 	if hasAVX2 {
@@ -199,6 +200,18 @@ func (d *Decoder) Decode(dst, src []byte) (nd, ns int) {
 		s := decodeSSE(&dst[nd], &src[ns], 1, &d.tab[0])
 		nd += s / 4 * 3
 		ns += s
+		if s == 0 {
+			return nd, ns
+		}
+	}
+	// Re-run the 16-char block ending at the last whole quantum; the
+	// chars it overlaps were decoded to the same output bytes.
+	if r := (len(src) - ns) &^ 3; r > 0 && r < 16 && ns+r >= 16 && len(dst)-nd >= r/4*3 && !overlaps(dst, src) {
+		o := 16 - r
+		if decodeSSE(&dst[nd-o/4*3], &src[ns-o], 1, &d.tab[0]) == 16 {
+			nd += r / 4 * 3
+			ns += r
+		}
 	}
 	return nd, ns
 }

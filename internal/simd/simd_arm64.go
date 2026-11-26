@@ -102,26 +102,30 @@ func (e *Encoder) Encode(dst, src []byte) (nd, ns int) {
 	return n * 32, n * 24
 }
 
-// Decode converts whole 16-char blocks of src (64 for custom alphabets)
-// into 12-byte blocks of dst, stopping at the first block containing a
-// byte that is not part of the alphabet (padding, newlines, garbage).
-// It returns the number of bytes written and consumed.
+// Decode converts the whole quanta of src into dst, in 16-char blocks
+// (64 for custom alphabets) plus one overlapping block for a shorter
+// remainder. It stops at the first block containing a byte that is not
+// part of the alphabet (padding, newlines, garbage), and uses only whole
+// blocks if dst cannot hold the whole quanta or overlaps src. It returns the number of
+// bytes written and consumed.
 func (d *Decoder) Decode(dst, src []byte) (nd, ns int) {
 	bin, bout := 16, 12
 	if d.tab == nil {
 		bin, bout = 64, 48
 	}
-	n := len(src) / bin
-	if m := len(dst) / bout; m < n {
-		n = m
+	n := len(src) &^ 3
+	if len(dst) < n/4*3 {
+		n = len(dst) / bout * bin
+	} else if n&(bin-1) != 0 && overlaps(dst, src) {
+		n &^= bin - 1 // no overlapping final block
 	}
-	if n == 0 {
+	if n < bin {
 		return 0, 0
 	}
 	if d.tab != nil {
-		ns = decodeNEONFast(&dst[0], &src[0], n*16, &d.tab[0])
+		ns = decodeNEONFast(&dst[0], &src[0], n, &d.tab[0])
 	} else {
-		ns = decodeNEON(&dst[0], &src[0], n*64, &d.lut[0])
+		ns = decodeNEON(&dst[0], &src[0], n, &d.lut[0])
 	}
 	return ns / 4 * 3, ns
 }
