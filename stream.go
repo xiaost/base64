@@ -20,7 +20,7 @@ type encoder struct {
 	w    io.Writer
 	buf  [3]byte    // buffered data waiting to be encoded
 	nbuf int        // number of bytes in buf
-	out  [2048]byte // output buffer; 2048/4*3 = 1536 input bytes per flush
+	out  [1024]byte // match stdlib chunks for Write's error return count
 }
 
 func (e *encoder) Write(p []byte) (n int, err error) {
@@ -75,8 +75,8 @@ func (e *encoder) Close() error {
 	if e.err == nil && e.nbuf > 0 {
 		size := e.enc.EncodedLen(e.nbuf)
 		e.enc.Encode(e.out[:size], e.buf[:e.nbuf])
-		e.nbuf = 0
 		_, e.err = e.w.Write(e.out[:size])
+		e.nbuf = 0 // after Write, like the stdlib
 	}
 	return e.err
 }
