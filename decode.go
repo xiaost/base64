@@ -52,7 +52,8 @@ const nlWin = 68
 func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
 	minDecode := e.dec.MinDecode()
 	stalls := 0
-	s := ns // progress of the kernel call just made by the caller
+	last := 0 // newline offset found by the previous scan
+	s := ns   // progress of the kernel call just made by the caller
 	for {
 		// The kernel stopped: dst full or a block holding a byte it
 		// can't decode. Anything but a newline at a quantum boundary
@@ -61,12 +62,18 @@ func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
 		w := src[ns:min(ns+nlWin, len(src))]
 		q := 0
 		if w[0] != '\n' && w[0] != '\r' {
-			q = bytes.IndexByte(w, '\n')
-			if r := bytes.IndexByte(w, '\r'); r >= 0 && (q < 0 || r < q) {
-				q = r
-			}
-			if q < 0 || q%4 != 0 {
-				return nd, ns
+			// Fixed-width lines put the newline where the last scan
+			// found it. Only a scan proves no newline comes earlier;
+			// the bridge below handles one that does.
+			if q = last; q >= len(w) || (w[q] != '\n' && w[q] != '\r') {
+				q = bytes.IndexByte(w, '\n')
+				if r := bytes.IndexByte(w, '\r'); r >= 0 && (q < 0 || r < q) {
+					q = r
+				}
+				if q < 0 || q%4 != 0 {
+					return nd, ns
+				}
+				last = q
 			}
 		}
 		// Lines shorter than a kernel block make no SIMD progress;
@@ -83,7 +90,12 @@ func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
 		for i := 0; i+4 <= q; i += 4 {
 			v0, v1, v2, v3 := e.dmap[w[i]], e.dmap[w[i+1]], e.dmap[w[i+2]], e.dmap[w[i+3]]
 			if v0|v1|v2|v3 >= 0x40 {
-				return nd, ns
+				if w[i] != '\n' && w[i] != '\r' {
+					return nd, ns
+				}
+				// A newline before the predicted one, at a quantum
+				// boundary: exactly where a scan would have stopped.
+				break
 			}
 			// Highest index first on the re-sliced dst: a too-short dst
 			// panics before any partial write and with the same index

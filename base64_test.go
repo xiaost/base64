@@ -171,6 +171,9 @@ func TestDecodeCorrupt(t *testing.T) {
 	}
 }
 
+// mime76 is one MIME-style 76-char line of plain quanta.
+var mime76 = strings.Repeat("QUJD", 19)
+
 func TestDecodeVectors(t *testing.T) {
 	vectors := []string{
 		"", "A", "AA", "AAA", "AAAA", "AAAAA", "AAAAAA",
@@ -194,6 +197,13 @@ func TestDecodeVectors(t *testing.T) {
 		strings.Repeat("QUJD", 16) + "\n\r\n\n" + strings.Repeat("QUJD", 32) + "\nQQ==\n",
 		strings.Repeat("QUJD", 16) + "\n!" + strings.Repeat("QUJD", 16),
 		strings.Repeat("QUJD", 16) + "\nQU!D\n" + strings.Repeat("QUJD", 16),
+		// Line width changes after 76-char lines taught the newline offset.
+		strings.Repeat(mime76+"\n", 3) + strings.Repeat(strings.Repeat("QUJD", 25)+"\n", 3),
+		strings.Repeat(mime76+"\n", 3) + strings.Repeat("QUJD\n", 20),
+		// A newline at the learned offset, with an earlier one before it
+		// at a quantum boundary, then mid-quantum.
+		mime76 + "\n" + strings.Repeat("QUJD", 17) + "\r\nQUJDQU\nJD" + mime76 + "\n",
+		mime76 + "\n" + strings.Repeat("QUJD", 16) + "QU\nJDQUJDQUJ\nD" + mime76 + "\n",
 	}
 	for _, p := range pairs() {
 		t.Run(p.name, func(t *testing.T) {
@@ -205,7 +215,8 @@ func TestDecodeVectors(t *testing.T) {
 }
 
 // Wrapped (PEM/MIME-style) input with corruption at every position must
-// keep exact stdlib parity through the kernel re-entry path.
+// keep exact stdlib parity through the kernel re-entry path, including
+// the learned newline offset of 76-char lines.
 func TestDecodeWrappedCorrupt(t *testing.T) {
 	r := rand.New(rand.NewSource(10))
 	src := make([]byte, 256)
@@ -213,11 +224,14 @@ func TestDecodeWrappedCorrupt(t *testing.T) {
 	for _, p := range pairs() {
 		t.Run(p.name, func(t *testing.T) {
 			enc := p.std.EncodeToString(src)
-			for _, nl := range []string{"\n", "\r\n"} {
+			for _, c := range []struct {
+				width int
+				nl    string
+			}{{64, "\n"}, {64, "\r\n"}, {76, "\n"}, {76, "\r\n"}} {
 				var b strings.Builder
-				for i := 0; i < len(enc); i += 64 {
-					b.WriteString(enc[i:min(i+64, len(enc))])
-					b.WriteString(nl)
+				for i := 0; i < len(enc); i += c.width {
+					b.WriteString(enc[i:min(i+c.width, len(enc))])
+					b.WriteString(c.nl)
 				}
 				wrapped := b.String()
 				decodeBoth(t, p, wrapped)
