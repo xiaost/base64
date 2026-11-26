@@ -3,6 +3,7 @@ package base64
 import (
 	"bytes"
 	stdb64 "encoding/base64"
+	"fmt"
 	"math/rand"
 	"strings"
 	"testing"
@@ -381,6 +382,27 @@ func TestShortDstPanics(t *testing.T) {
 			}
 			if !panics(func() { p.our.Decode(make([]byte, m), enc) }) {
 				t.Fatalf("%s dst=%d: Decode did not panic", p.name, m)
+			}
+		}
+	}
+}
+
+// A short dst that runs out while bridging quanta before a newline must
+// panic with the same value as the stdlib, not just panic.
+func TestShortDstPanicValue(t *testing.T) {
+	line := strings.Repeat("QUJD", 19) // 76 chars: SIMD stops before the newline
+	enc := []byte(line + "\n" + line + "\n" + line)
+	recovered := func(f func()) (v any) {
+		defer func() { v = recover() }()
+		f()
+		return nil
+	}
+	for _, p := range pairs()[:2] {
+		for m := 0; m < 120; m++ {
+			want := fmt.Sprint(recovered(func() { p.std.Decode(make([]byte, m), enc) }))
+			got := fmt.Sprint(recovered(func() { p.our.Decode(make([]byte, m), enc) }))
+			if got != want {
+				t.Fatalf("%s dst=%d: panic %q, want %q", p.name, m, got, want)
 			}
 		}
 	}

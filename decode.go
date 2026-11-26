@@ -85,11 +85,13 @@ func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
 			if v0|v1|v2|v3 >= 0x40 {
 				return nd, ns
 			}
-			// Highest index first: a too-short dst panics before any
-			// partial write, like the stdlib's decodeQuantum.
-			dst[nd+2] = v2<<6 | v3
-			dst[nd+1] = v1<<4 | v2>>2
-			dst[nd] = v0<<2 | v1>>4
+			// Highest index first on the re-sliced dst: a too-short dst
+			// panics before any partial write and with the same index
+			// error as the stdlib's decodeQuantum(dst[n:], ...).
+			d := dst[nd:]
+			d[2] = v2<<6 | v3
+			d[1] = v1<<4 | v2>>2
+			d[0] = v0<<2 | v1>>4
 			nd += 3
 			ns += 4
 		}
