@@ -3,7 +3,9 @@ package base64
 import (
 	stdb64 "encoding/base64"
 	"fmt"
+	"io"
 	"math/rand"
+	"strings"
 	"testing"
 )
 
@@ -136,6 +138,39 @@ func BenchmarkDecodeCustom(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
+		})
+	}
+}
+
+// BenchmarkStreamDecode covers NewDecoder on plain input and on lines of
+// 76 chars (MIME) and 4 chars (dense newlines).
+func BenchmarkStreamDecode(b *testing.B) {
+	raw := make([]byte, 192<<10)
+	rand.New(rand.NewSource(45)).Read(raw)
+	plain := StdEncoding.EncodeToString(raw)
+	wrap := func(width int) string {
+		var w strings.Builder
+		for i := 0; i < len(plain); i += width {
+			w.WriteString(plain[i:min(i+width, len(plain))])
+			w.WriteString("\r\n")
+		}
+		return w.String()
+	}
+	run := func(b *testing.B, r func(string) io.Reader, in string) {
+		b.SetBytes(int64(len(in)))
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			if n, err := io.Copy(io.Discard, r(in)); err != nil || n != int64(len(raw)) {
+				b.Fatalf("decoded %d bytes, err %v", n, err)
+			}
+		}
+	}
+	for _, in := range []struct{ name, s string }{{"plain", plain}, {"mime76", wrap(76)}, {"lines4", wrap(4)}} {
+		b.Run("simd/"+in.name, func(b *testing.B) {
+			run(b, func(s string) io.Reader { return NewDecoder(StdEncoding, strings.NewReader(s)) }, in.s)
+		})
+		b.Run("std/"+in.name, func(b *testing.B) {
+			run(b, func(s string) io.Reader { return stdb64.NewDecoder(stdb64.StdEncoding, strings.NewReader(s)) }, in.s)
 		})
 	}
 }
