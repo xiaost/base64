@@ -9,57 +9,50 @@ s := base64.StdEncoding.EncodeToString(data) // same API as encoding/base64
 b, err := base64.URLEncoding.DecodeString(s)
 ```
 
-The `encoding/base64` API is mirrored for predefined and custom encodings,
-buffer helpers, string helpers, and streaming encoders/decoders.
-`CorruptInputError` is a type alias of `encoding/base64.CorruptInputError`,
-so existing error handling keeps working unchanged.
+The whole `encoding/base64` API is mirrored,
+and `CorruptInputError` is an alias of the stdlib's type.
 
 ## How it works
 
-Bulk data is processed by per-architecture assembly kernels.
-Everything else — tails, padding, embedded newlines, errors,
-custom alphabets the kernels can't handle, CPUs without the needed features —
-is delegated to `encoding/base64` itself, so behavior is identical by construction.
+Assembly kernels encode and decode whole blocks of plain alphabet bytes,
+and a valid final decode quantum is decoded in Go.
+Everything else — encode tails, padding variants, errors,
+unsupported alphabets or CPUs — goes to `encoding/base64` itself,
+so behavior is identical by construction.
+Line-wrapped input (PEM, MIME) re-enters the kernels after each run of newlines at a 4-char boundary;
+other newlines also go to the stdlib.
+The stream encoder and decoder are ports of the stdlib's (see LICENSE-Go) running on these kernels.
+Inputs shorter than one block go straight to the stdlib:
+16 chars to decode (64 on arm64 for alphabets with bytes from 0x7F up),
+24 bytes to encode on arm64, 12 on amd64.
 
-| arch  | kernels | alphabet support |
-|-------|---------|------------------|
-| arm64 | NEON (always available) | any alphabet |
-| amd64 | AVX2, else SSSE3 | encode: standard first 62; decode: std/URL |
-| other | none | stdlib |
+| arch  | kernels | encode | decode |
+|-------|---------|--------|--------|
+| arm64 | NEON | any alphabet | any alphabet |
+| amd64 | AVX2, else SSSE3 | alphabets sharing the standard first 62 chars | std, URL |
+| other | none | stdlib | stdlib |
 
-- arm64: 48-byte encode blocks via LD3+TBL+ST4 plus a 24-byte tail block;
-  64-char decode blocks via LD4+TBL/TBX+ST3 plus in-order 16-char tail blocks
-  (custom alphabets decode in 64-char blocks only).
-- amd64: runtime CPUID selects AVX2 or SSSE3; encode blocks are 24 / 12 bytes
-  and decode blocks are 32 / 16 chars, and the AVX2 path hands its 12-byte /
-  16-char remainder to the SSE kernels.
-
-Inputs below one block (24-byte encode / 16-char decode on arm64,
-12 / 16 on amd64) never enter the kernels and mostly measure wrapper
-and stdlib fallback overhead.
-
+Build with `-tags purego` to disable all assembly.
 The amd64 kernels implement Wojciech Muła's [base64 SIMD algorithms](http://0x80.pl/notesen/2016-01-12-sse-base64-encoding.html);
 the arm64 kernels follow the design of [aklomp/base64](https://github.com/aklomp/base64).
 
-Decoding stops the SIMD loop when a 64/32/16-char block contains non-plain alphabet bytes,
-such as padding, `\r`, `\n`, or invalid bytes,
-and hands the rest to the stdlib.
-Newline skipping, strict mode, padding checks, and `CorruptInputError` offsets match the stdlib.
-One exception keeps line-wrapped base64 (PEM, MIME) fast:
-when the stop leads to a run of newlines at a 4-char quantum boundary,
-the decoder scalar-decodes the plain alphabet quanta before the run,
-skips the newlines and re-enters the kernel.
-Only whole quanta of plain alphabet chars are ever consumed this way —
-padding and invalid bytes still go to the stdlib together with everything after them,
-whose semantics they depend on.
+## Compatibility
 
-Build with `-tags purego` to disable all assembly.
+Differential tests and fuzz targets against `encoding/base64` compare results, errors and panic values
+for predefined and custom encodings, corrupt and line-wrapped input, streams,
+the zero `Encoding`, and dst/src aliasing.
+CI runs the tests on Go 1.22 and stable;
+locally they also run on SSSE3 and AVX2 under Rosetta 2 (AVX2 with `ROSETTA_ADVERTISE_AVX=1`).
 
-## Compatibility testing
+Still observable after switching the import path:
 
-Verified against `encoding/base64` by differential tests and fuzzing,
-covering predefined and custom/padded/strict encodings, corrupt input,
-error values, truncations, embedded newlines and streaming APIs.
-All three kernel sets are exercised in CI-style runs: NEON natively on Apple Silicon, SSSE3 under Rosetta 2, and AVX2 inside a QEMU `-cpu max` VM.
-Benchmark output is published by GitHub Actions,
-so current CI numbers are available at [github.com/xiaost/base64/actions](https://github.com/xiaost/base64/actions).
+- The types are distinct from the stdlib's (as reflection and panic messages show),
+  and `==` on `Encoding` values compares internal pointers.
+- Bytes of a decode `dst` beyond the decoded output are unspecified, also after a panic;
+  the stdlib leaves scratch bytes there.
+- Allocation counts can differ: `EncodeToString` may allocate less, while constructors allocate more.
+
+## Benchmarks
+
+Benchmark output is published by GitHub Actions:
+[github.com/xiaost/base64/actions](https://github.com/xiaost/base64/actions).
