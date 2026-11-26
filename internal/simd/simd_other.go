@@ -5,17 +5,17 @@ package simd
 // Active returns the name of the kernel set in use, for diagnostics.
 func Active() string { return "" }
 
-// Minimum src lengths below which Encode / Decode are no-ops.
-const (
-	MinEncode = 0
-	MinDecode = 0
-)
+// MinEncode is unused when SIMD is unavailable.
+const MinEncode = 0
 
 // Encoder is unavailable on this platform.
 type Encoder struct{}
 
 // Decoder is unavailable on this platform.
 type Decoder struct{}
+
+// MinDecode is unused when SIMD is unavailable.
+func (*Decoder) MinDecode() int { return 0 }
 
 func NewEncoder(*[64]byte) *Encoder { return nil }
 func NewDecoder(*[64]byte) *Decoder { return nil }

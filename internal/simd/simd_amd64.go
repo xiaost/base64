@@ -20,13 +20,9 @@ func Active() string {
 	return ""
 }
 
-// Minimum src lengths below which Encode / Decode are no-ops.
-// The SSE kernels handle single 12-byte / 16-char blocks left over by
-// the AVX2 loop, so the minimums match the SSE block sizes either way.
-const (
-	MinEncode = 12
-	MinDecode = 16
-)
+// MinEncode is the minimum src length below which Encode is a no-op.
+// The SSE kernel handles a single 12-byte block left over by the AVX2 loop.
+const MinEncode = 12
 
 func detectCPU() (avx2, ssse3 bool) {
 	maxID, _, _, _ := cpuidex(0, 0)
@@ -75,6 +71,10 @@ func NewEncoder(alphabet *[64]byte) *Encoder {
 type Decoder struct {
 	tab [128]byte
 }
+
+// MinDecode returns the minimum src length below which Decode is a no-op.
+// The SSE kernel handles a single 16-char block left over by the AVX2 loop.
+func (*Decoder) MinDecode() int { return 16 }
 
 func NewDecoder(alphabet *[64]byte) *Decoder {
 	if !hasAVX2 && !hasSSSE3 {

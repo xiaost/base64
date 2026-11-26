@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"slices"
 	"unsafe"
-
-	"github.com/xiaost/base64/internal/simd"
 )
 
 // Decode decodes src using the encoding enc. It writes at most
@@ -18,13 +16,16 @@ func (e *Encoding) Decode(dst, src []byte) (n int, err error) {
 	if len(src) == 0 {
 		return 0, nil
 	}
-	var nd, ns int
-	if e.dec != nil && len(src) >= simd.MinDecode {
-		nd, ns = e.dec.Decode(dst, src)
-		if len(src)-ns >= simd.MinDecode {
-			// Substantial remainder: maybe stopped by a newline.
-			nd, ns = e.decodeSIMD(dst, src, nd, ns)
-		}
+	if e.dec == nil || len(src) < e.dec.MinDecode() {
+		return e.std.Decode(dst, src)
+	}
+	nd, ns := e.dec.Decode(dst, src)
+	if ns == len(src) {
+		return nd, nil
+	}
+	if len(src)-ns >= e.dec.MinDecode() {
+		// Substantial remainder: maybe stopped by a newline.
+		nd, ns = e.decodeSIMD(dst, src, nd, ns)
 	}
 	n, err = e.std.Decode(dst[nd:], src[ns:])
 	n += nd
@@ -49,6 +50,7 @@ const nlWin = 68
 // and the newlines between them, so the stdlib decodes the remainder
 // src[ns:] exactly as it would have in place.
 func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
+	minDecode := e.dec.MinDecode()
 	stalls := 0
 	s := ns // progress of the kernel call just made by the caller
 	for {
@@ -94,14 +96,14 @@ func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
 		for ns < len(src) && (src[ns] == '\n' || src[ns] == '\r') {
 			ns++
 		}
-		if len(src)-ns < simd.MinDecode {
+		if len(src)-ns < minDecode {
 			return nd, ns
 		}
 		var d int
 		d, s = e.dec.Decode(dst[nd:], src[ns:])
 		nd += d
 		ns += s
-		if len(src)-ns < simd.MinDecode {
+		if len(src)-ns < minDecode {
 			return nd, ns
 		}
 	}

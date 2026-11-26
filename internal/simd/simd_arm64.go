@@ -10,11 +10,8 @@ const (
 // Active returns the name of the kernel set in use, for diagnostics.
 func Active() string { return "neon" }
 
-// Minimum src lengths below which Encode / Decode are no-ops.
-const (
-	MinEncode = 24
-	MinDecode = 16
-)
+// MinEncode is the minimum src length below which Encode is a no-op.
+const MinEncode = 24
 
 // Encoder holds the NEON encode table: the 64-byte alphabet itself, looked
 // up with TBL. Any alphabet is supported.
@@ -49,6 +46,14 @@ func NewDecoder(alphabet *[64]byte) *Decoder {
 		d.tab = &urlDecodeTab
 	}
 	return d
+}
+
+// MinDecode returns the minimum src length below which Decode is a no-op.
+func (d *Decoder) MinDecode() int {
+	if d.tab == nil {
+		return 64
+	}
+	return 16
 }
 
 var (

@@ -100,3 +100,42 @@ func BenchmarkDecode(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkDecodeBlocks covers complete SIMD blocks without a stdlib tail.
+func BenchmarkDecodeBlocks(b *testing.B) {
+	for _, n := range []int{16, 32, 64} {
+		src := []byte(stdb64.StdEncoding.EncodeToString(make([]byte, n/4*3)))
+		dst := make([]byte, StdEncoding.DecodedLen(len(src)))
+		b.Run("simd/"+label(n), func(b *testing.B) {
+			b.SetBytes(int64(len(src)))
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := StdEncoding.Decode(dst, src); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkDecodeCustom covers the 64-character LUT block and its tails;
+// 60 chars stays below the block and measures the stdlib fallback.
+func BenchmarkDecodeCustom(b *testing.B) {
+	e := NewEncoding(cryptAlpha)
+	if e.dec == nil {
+		b.Skip("no SIMD decoder for custom alphabets")
+	}
+	for _, n := range []int{60, 64, 80, 1024} {
+		src := []byte(e.std.EncodeToString(make([]byte, n/4*3)))
+		dst := make([]byte, e.DecodedLen(len(src)))
+		b.Run("simd/"+label(n), func(b *testing.B) {
+			b.SetBytes(int64(len(src)))
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := e.Decode(dst, src); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
