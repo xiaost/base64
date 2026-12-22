@@ -27,7 +27,7 @@ func (e *Encoding) Encode(dst, src []byte) {
 			return
 		}
 	}
-	e.stdEnc().Encode(dst, src)
+	e.std.Encode(dst, src)
 }
 
 // clobbers reports whether encoding src into dst may overwrite input
@@ -52,9 +52,6 @@ func (e *Encoding) AppendEncode(dst, src []byte) []byte {
 // EncodeToString returns the base64 encoding of src.
 func (e *Encoding) EncodeToString(src []byte) string {
 	buf := make([]byte, e.EncodedLen(len(src)))
-	if len(buf) == 0 {
-		return ""
-	}
 	e.Encode(buf, src)
-	return unsafe.String(&buf[0], len(buf))
+	return unsafe.String(unsafe.SliceData(buf), len(buf))
 }

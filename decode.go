@@ -17,7 +17,7 @@ func (e *Encoding) Decode(dst, src []byte) (n int, err error) {
 		return 0, nil
 	}
 	if e.dec == nil || len(src) < e.dec.MinDecode() || startsInside(dst, src) {
-		return e.stdEnc().Decode(dst, src)
+		return e.std.Decode(dst, src)
 	}
 	// Keep a final padded quantum out of the kernel for decodeFinal.
 	end := len(src)
@@ -212,9 +212,6 @@ func (e *Encoding) AppendDecode(dst, src []byte) ([]byte, error) {
 // DecodeString returns the bytes represented by the base64 string s.
 func (e *Encoding) DecodeString(s string) ([]byte, error) {
 	buf := make([]byte, e.DecodedLen(len(s)))
-	if len(s) == 0 {
-		return buf[:0], nil
-	}
 	src := unsafe.Slice(unsafe.StringData(s), len(s)) // read-only
 	n, err := e.Decode(buf, src)
 	return buf[:n], err
