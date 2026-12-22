@@ -269,6 +269,47 @@ func TestRoundTrip1MB(t *testing.T) {
 	}
 }
 
+// The amd64 kernels take inputs from 96 KiB plain or 128 KiB encoded in
+// chunks of half that, which must not show at their edges. As in
+// TestDecodeInPlace, the decoded bytes are alphabet chars themselves.
+func TestChunkEdges(t *testing.T) {
+	const plain, chars = 48 << 10, 64 << 10
+	r := rand.New(rand.NewSource(13))
+	raw := make([]byte, 2*plain+13)
+	for i := range raw {
+		raw[i] = encodeStd[r.Intn(62)]
+	}
+	for _, p := range pairs() {
+		for _, n := range []int{2*plain - 1, 2 * plain, len(raw)} {
+			enc := p.std.EncodeToString(raw[:n])
+			if p.our.EncodeToString(raw[:n]) != enc {
+				t.Fatalf("%s n=%d: Encode differs", p.name, n)
+			}
+			check := func(name, in string, m int) {
+				want, got := decodeResult(p.std.Decode, m, in), decodeResult(p.our.Decode, m, in)
+				if got != want {
+					t.Fatalf("%s n=%d %s: Decode = (%d, %v) panic %s, want (%d, %v) panic %s, same output: %v",
+						p.name, n, name, got.n, got.err, got.val, want.n, want.err, want.val, got.out == want.out)
+				}
+			}
+			check("whole", enc, len(enc))
+			for _, i := range []int{5, chars - 1, chars, 2*chars - 5} {
+				check(fmt.Sprint("bad char at ", i), enc[:i]+"!"+enc[i+1:], len(enc))
+				check(fmt.Sprint("newline at ", i), enc[:i]+"\n"+enc[i:], len(enc))
+			}
+			for _, m := range []int{plain - 1, plain, plain + 1, n - 1} {
+				check(fmt.Sprint("dst of ", m), enc, m)
+			}
+			want, got := []byte(enc), []byte(enc)
+			wn, werr := p.std.Decode(want, want)
+			gn, gerr := p.our.Decode(got, got)
+			if gn != wn || gerr != werr || !bytes.Equal(got[:gn], want[:wn]) {
+				t.Fatalf("%s n=%d: in-place Decode = (%d, %v), want (%d, %v)", p.name, n, gn, gerr, wn, werr)
+			}
+		}
+	}
+}
+
 func TestAppend(t *testing.T) {
 	r := rand.New(rand.NewSource(6))
 	for _, p := range pairs() {

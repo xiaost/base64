@@ -75,6 +75,9 @@ func NewDecoder(alphabet *[64]byte) *Decoder {
 // blocks of dst (32 and 16 bytes). It returns the number of bytes written
 // and consumed.
 func (e *Encoder) Encode(dst, src []byte) (nd, ns int) {
+	if len(src) >= 2*encodeChunk {
+		return e.encodeChunks(dst, src)
+	}
 	n := min(len(src)/12, len(dst)/16)
 	if hasAVX2 && n >= 2 {
 		encodeAVX2(&dst[0], &src[0], n/2, &e.lut[0])
@@ -95,6 +98,9 @@ func (e *Encoder) Encode(dst, src []byte) (nd, ns int) {
 // first block containing a byte that is not part of the alphabet (padding,
 // newlines, garbage). It returns the number of bytes written and consumed.
 func (d *Decoder) Decode(dst, src []byte) (nd, ns int) {
+	if len(src) >= 2*decodeChunk {
+		return d.decodeChunks(dst, src)
+	}
 	n := min(len(src)/16, len(dst)/12)
 	if hasAVX2 && n >= 2 {
 		ns = decodeAVX2(&dst[0], &src[0], n/2, &d.tab[0])
