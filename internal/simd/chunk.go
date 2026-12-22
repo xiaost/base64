@@ -5,9 +5,9 @@ package simd
 // Assembly is not preemptible: one kernel call for a whole large input would
 // hold up everything that stops the world, such as the garbage collector.
 // Encode and Decode therefore split inputs of two chunks or more, like
-// crypto/md5 does (only on amd64 so far). A chunk is a multiple of every
-// kernel's block, and the last call gets one to two chunks, so that Decode's
-// overlapping final block still covers the tail.
+// crypto/md5 does. A chunk is a multiple of every kernel's block, and the
+// last call gets one to two chunks, so that Decode's overlapping final block
+// still covers the tail.
 const (
 	encodeChunk = 48 << 10
 	decodeChunk = 64 << 10

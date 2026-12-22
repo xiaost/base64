@@ -269,9 +269,9 @@ func TestRoundTrip1MB(t *testing.T) {
 	}
 }
 
-// The amd64 kernels take inputs from 96 KiB plain or 128 KiB encoded in
-// chunks of half that, which must not show at their edges. As in
-// TestDecodeInPlace, the decoded bytes are alphabet chars themselves.
+// The kernels take inputs from 96 KiB plain or 128 KiB encoded in chunks of
+// half that, which must not show at their edges. As in TestDecodeInPlace,
+// the decoded bytes are alphabet chars themselves.
 func TestChunkEdges(t *testing.T) {
 	const plain, chars = 48 << 10, 64 << 10
 	r := rand.New(rand.NewSource(13))

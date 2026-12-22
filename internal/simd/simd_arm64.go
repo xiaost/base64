@@ -43,6 +43,9 @@ func (d *Decoder) MinDecode() int { return d.block }
 // Encode converts whole 24-byte blocks of src into 32-byte blocks of dst.
 // It returns the number of bytes written and consumed.
 func (e *Encoder) Encode(dst, src []byte) (nd, ns int) {
+	if len(src) >= 2*encodeChunk {
+		return e.encodeChunks(dst, src)
+	}
 	n := min(len(src)/24, len(dst)/32)
 	if n == 0 {
 		return 0, 0
@@ -58,6 +61,9 @@ func (e *Encoder) Encode(dst, src []byte) (nd, ns int) {
 // hold the whole quanta or overlaps src. It returns the number of bytes
 // written and consumed.
 func (d *Decoder) Decode(dst, src []byte) (nd, ns int) {
+	if len(src) >= 2*decodeChunk {
+		return d.decodeChunks(dst, src)
+	}
 	n := len(src) &^ 3
 	if len(dst) < n/4*3 {
 		n = len(dst) / 3 * 4 &^ (d.block - 1)
