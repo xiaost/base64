@@ -23,8 +23,7 @@ func BenchmarkDecodeKernels(b *testing.B) {
 	stdb64.StdEncoding.Encode(enc, src)
 	n := len(enc) / 64 * 64
 	dst := make([]byte, n/4*3)
-	var alpha [64]byte
-	copy(alpha[:], StdAlphabet)
+	alpha := [64]byte([]byte(StdAlphabet))
 	d := NewDecoder(&alpha)
 	b.Run("nibble", func(b *testing.B) {
 		b.SetBytes(int64(n))
@@ -69,8 +68,7 @@ func TestDecoderBlock(t *testing.T) {
 		{StdAlphabet[:62] + "!\x7f", 64},
 		{StdAlphabet[:62] + "\x80\xff", 64},
 	} {
-		var a [64]byte
-		copy(a[:], c.alpha)
+		a := [64]byte([]byte(c.alpha))
 		if got := NewDecoder(&a).MinDecode(); got != c.block {
 			t.Errorf("%q: MinDecode = %d, want %d", c.alpha[62:], got, c.block)
 		}
