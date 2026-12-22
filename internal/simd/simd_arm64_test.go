@@ -9,7 +9,7 @@ import (
 )
 
 // BenchmarkDecodeKernels compares the nibble-classification kernel used
-// for std/URL alphabets, the 128-entry LUT kernel used for other alphabets
+// for std/URL alphabets, the 127-entry LUT kernel used for other alphabets
 // below 0x7F, and the chained-TBX 256-byte LUT kernel used for the rest,
 // on identical std-alphabet input. Each 4-register TBL/TBX is slow on
 // most cores, so the 256-byte chain of four trails the other two
@@ -36,9 +36,9 @@ func BenchmarkDecodeKernels(b *testing.B) {
 	})
 	want := make([]byte, len(dst))
 	decodeNEONFast(&want[0], &enc[0], n, &d.tab[0])
-	b.Run("lut128", func(b *testing.B) {
+	b.Run("lut127", func(b *testing.B) {
 		if decodeNEONASCII(&dst[0], &enc[0], n, &d.lut[0]); !bytes.Equal(dst, want) {
-			b.Fatal("lut128 output differs from the nibble kernel")
+			b.Fatal("lut127 output differs from the nibble kernel")
 		}
 		b.SetBytes(int64(n))
 		for i := 0; i < b.N; i++ {
