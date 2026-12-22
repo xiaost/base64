@@ -12,7 +12,7 @@ func TestEncodeConsumesFinalBlock(t *testing.T) {
 		t.Skip("no amd64 SIMD support")
 	}
 	var alpha [64]byte
-	copy(alpha[:], stdAlphabet)
+	copy(alpha[:], StdAlphabet)
 	src := make([]byte, 24)
 	for i := range src {
 		src[i] = byte(i*17 + 3)

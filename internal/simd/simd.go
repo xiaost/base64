@@ -8,6 +8,23 @@ package simd
 
 import "unsafe"
 
+const (
+	StdAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	URLAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+)
+
+// DecodeMap returns the reverse of alphabet: char -> 6-bit value, with
+// 0xFF marking non-alphabet bytes.
+func DecodeMap(alphabet *[64]byte) (m [256]byte) {
+	for i := range m {
+		m[i] = 0xFF
+	}
+	for i, c := range alphabet {
+		m[c] = byte(i)
+	}
+	return m
+}
+
 // overlaps reports whether a and b share memory. Decoding in place is
 // valid (output trails input), but an overlapping final block would
 // re-read chars that earlier output already replaced.

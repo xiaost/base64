@@ -20,8 +20,8 @@ const (
 )
 
 const (
-	encodeStd = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	encodeURL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	encodeStd = simd.StdAlphabet
+	encodeURL = simd.URLAlphabet
 )
 
 // CorruptInputError is an alias of encoding/base64.CorruptInputError;
@@ -51,15 +51,7 @@ func NewEncoding(encoder string) *Encoding {
 func wrap(std *base64.Encoding, alphabet string, pad rune) *Encoding {
 	var a [64]byte
 	copy(a[:], alphabet)
-	e := &Encoding{std: std, enc: simd.NewEncoder(&a), dec: simd.NewDecoder(&a), pad: pad}
-	for i := range e.dmap {
-		e.dmap[i] = 0xFF
-	}
-	// Last occurrence wins, matching encoding/base64's decodeMap.
-	for i, c := range a {
-		e.dmap[c] = byte(i)
-	}
-	return e
+	return &Encoding{std: std, enc: simd.NewEncoder(&a), dec: simd.NewDecoder(&a), dmap: simd.DecodeMap(&a), pad: pad}
 }
 
 // WithPadding creates a duplicate of enc updated with a specified padding

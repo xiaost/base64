@@ -24,7 +24,7 @@ func BenchmarkDecodeKernels(b *testing.B) {
 	n := len(enc) / 64 * 64
 	dst := make([]byte, n/4*3)
 	var alpha [64]byte
-	copy(alpha[:], stdAlphabet)
+	copy(alpha[:], StdAlphabet)
 	d := NewDecoder(&alpha)
 	b.Run("nibble", func(b *testing.B) {
 		b.SetBytes(int64(n))
@@ -65,10 +65,10 @@ func TestDecoderKernelChoice(t *testing.T) {
 		asc   bool
 		min   int
 	}{
-		{stdAlphabet, false, 16},
-		{stdAlphabet[:62] + "~!", true, 16},
-		{stdAlphabet[:62] + "!\x7f", false, 64},
-		{stdAlphabet[:62] + "\x80\xff", false, 64},
+		{StdAlphabet, false, 16},
+		{StdAlphabet[:62] + "~!", true, 16},
+		{StdAlphabet[:62] + "!\x7f", false, 64},
+		{StdAlphabet[:62] + "\x80\xff", false, 64},
 	} {
 		var a [64]byte
 		copy(a[:], c.alpha)

@@ -155,16 +155,16 @@ TEXT ·decodeAVX2(SB), NOSPLIT, $0-40
 	MOVQ blocks+16(FP), CX
 	MOVQ tab+24(FP), DX
 
-	VMOVDQU      (DX), Y10   // lo-nibble mask
-	VMOVDQU      32(DX), Y11 // hi-nibble mask
-	VMOVDQU      64(DX), Y12 // roll lut
-	VMOVDQU      96(DX), Y13 // marker char
-	VPBROADCASTD decConst<>+0(SB), Y8
-	VPBROADCASTD decConst<>+4(SB), Y7
-	VPBROADCASTB decConst<>+8(SB), Y9
-	VMOVDQU      decShuf<>(SB), Y6
-	VMOVDQU      decPerm<>(SB), Y5
-	XORQ         AX, AX
+	VBROADCASTI128 (DX), Y10   // lo-nibble mask
+	VBROADCASTI128 16(DX), Y11 // hi-nibble mask
+	VBROADCASTI128 32(DX), Y12 // roll lut
+	VBROADCASTI128 48(DX), Y13 // marker char
+	VPBROADCASTD   decConst<>+0(SB), Y8
+	VPBROADCASTD   decConst<>+4(SB), Y7
+	VPBROADCASTB   decConst<>+8(SB), Y9
+	VMOVDQU        decShuf<>(SB), Y6
+	VMOVDQU        decPerm<>(SB), Y5
+	XORQ           AX, AX
 
 deloop:
 	VMOVDQU (SI), Y0
@@ -338,9 +338,9 @@ TEXT ·decodeSSE(SB), NOSPLIT, $0-40
 	MOVQ tab+24(FP), DX
 
 	MOVOU  (DX), X10   // lo-nibble mask
-	MOVOU  32(DX), X11 // hi-nibble mask
-	MOVOU  64(DX), X12 // roll lut
-	MOVOU  96(DX), X13 // marker char
+	MOVOU  16(DX), X11 // hi-nibble mask
+	MOVOU  32(DX), X12 // roll lut
+	MOVOU  48(DX), X13 // marker char
 	MOVL   $0x01400140, AX
 	MOVQ   AX, X8
 	PSHUFD $0, X8, X8

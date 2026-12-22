@@ -2,11 +2,6 @@
 
 package simd
 
-const (
-	stdAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	urlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-)
-
 var hasAVX2, hasSSSE3 = detectCPU()
 
 // Active returns the name of the kernel set in use, for diagnostics.
@@ -47,7 +42,7 @@ type Encoder struct {
 }
 
 func NewEncoder(alphabet *[64]byte) *Encoder {
-	if (!hasAVX2 && !hasSSSE3) || string(alphabet[:62]) != stdAlphabet[:62] {
+	if !hasSSSE3 || string(alphabet[:62]) != StdAlphabet[:62] {
 		return nil
 	}
 	e := &Encoder{}
@@ -61,15 +56,9 @@ func NewEncoder(alphabet *[64]byte) *Encoder {
 	return e
 }
 
-// Decoder holds the AVX2 classification tables (Muła's nibble scheme):
-// four 32-byte vectors at fixed offsets: lo-nibble mask, hi-nibble mask,
-// roll lut, marker char.
-//
-// The kernels turn the marker char's roll index into 0 (hi &^ eq-mask),
-// so roll[0] holds the marker's shift. Hi nibbles 0 and 1 also land on
-// roll[0], but such bytes never pass the invalid-char masks.
+// Decoder holds the nibble table of the standard or URL alphabet.
 type Decoder struct {
-	tab [128]byte
+	tab *[64]byte
 }
 
 // MinDecode returns the minimum src length below which Decode is a no-op.
@@ -77,33 +66,11 @@ type Decoder struct {
 func (*Decoder) MinDecode() int { return 16 }
 
 func NewDecoder(alphabet *[64]byte) *Decoder {
-	if !hasAVX2 && !hasSSSE3 {
+	tab := nibbleTab(alphabet)
+	if !hasSSSE3 || tab == nil {
 		return nil
 	}
-	var lo, hi, roll [16]byte
-	var marker byte
-	switch string(alphabet[:]) {
-	case stdAlphabet:
-		lo = [16]byte{0x15, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x13, 0x1A, 0x1B, 0x1B, 0x1B, 0x1A}
-		hi = [16]byte{0x10, 0x10, 0x01, 0x02, 0x04, 0x08, 0x04, 0x08, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10}
-		roll = [16]byte{16, 0, 19, 4, 0xBF, 0xBF, 0xB9, 0xB9, 0, 0, 0, 0, 0, 0, 0, 0}
-		marker = '/'
-	case urlAlphabet:
-		lo = [16]byte{0x25, 0x21, 0x21, 0x21, 0x21, 0x21, 0x21, 0x21, 0x21, 0x21, 0x23, 0x3B, 0x3B, 0x3A, 0x3B, 0x33}
-		hi = [16]byte{0x20, 0x20, 0x01, 0x02, 0x04, 0x08, 0x04, 0x10, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20}
-		roll = [16]byte{0xE0, 0, 17, 4, 0xBF, 0xBF, 0xB9, 0xB9, 0, 0, 0, 0, 0, 0, 0, 0}
-		marker = '_'
-	default:
-		return nil
-	}
-	d := &Decoder{}
-	for i := range 32 {
-		d.tab[i] = lo[i%16]
-		d.tab[32+i] = hi[i%16]
-		d.tab[64+i] = roll[i%16]
-		d.tab[96+i] = marker
-	}
-	return d
+	return &Decoder{tab: tab}
 }
 
 // Encode converts whole blocks of src (24 bytes with AVX2, 12 with SSSE3)

@@ -2,11 +2,6 @@
 
 package simd
 
-const (
-	stdAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	urlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-)
-
 // Active returns the name of the kernel set in use, for diagnostics.
 func Active() string { return "neon" }
 
@@ -34,22 +29,10 @@ func NewEncoder(alphabet *[64]byte) *Encoder {
 }
 
 func NewDecoder(alphabet *[64]byte) *Decoder {
-	d := &Decoder{}
-	for i := range d.lut {
-		d.lut[i] = 0xFF
-	}
-	// Last occurrence wins, matching encoding/base64's decodeMap.
-	for i, c := range alphabet {
-		d.lut[c] = byte(i)
-	}
+	d := &Decoder{lut: DecodeMap(alphabet), tab: nibbleTab(alphabet)}
 	copy(d.ascii[:64], d.lut[:64])
 	copy(d.ascii[65:], d.lut[64:127])
-	switch string(alphabet[:]) {
-	case stdAlphabet:
-		d.tab = &stdDecodeTab
-	case urlAlphabet:
-		d.tab = &urlDecodeTab
-	default:
+	if d.tab == nil {
 		d.asc = true
 		for _, c := range alphabet {
 			d.asc = d.asc && c < 0x7F
@@ -64,38 +47,6 @@ func (d *Decoder) MinDecode() int {
 		return 64
 	}
 	return 16
-}
-
-var (
-	stdDecodeTab = decodeTab(false)
-	urlDecodeTab = decodeTab(true)
-)
-
-// The kernels turn the marker char's roll index into 0 (hi &^ eq-mask),
-// so roll[0] holds the marker's shift. Hi nibbles 0 and 1 also land on
-// roll[0], but such bytes never pass the invalid-char masks.
-func decodeTab(url bool) [64]byte {
-	var lo, hi, roll [16]byte
-	var marker byte
-	if url {
-		lo = [16]byte{0x25, 0x21, 0x21, 0x21, 0x21, 0x21, 0x21, 0x21, 0x21, 0x21, 0x23, 0x3B, 0x3B, 0x3A, 0x3B, 0x33}
-		hi = [16]byte{0x20, 0x20, 0x01, 0x02, 0x04, 0x08, 0x04, 0x10, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20}
-		roll = [16]byte{0xE0, 0, 17, 4, 0xBF, 0xBF, 0xB9, 0xB9, 0, 0, 0, 0, 0, 0, 0, 0}
-		marker = '_'
-	} else {
-		lo = [16]byte{0x15, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x13, 0x1A, 0x1B, 0x1B, 0x1B, 0x1A}
-		hi = [16]byte{0x10, 0x10, 0x01, 0x02, 0x04, 0x08, 0x04, 0x08, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10}
-		roll = [16]byte{16, 0, 19, 4, 0xBF, 0xBF, 0xB9, 0xB9, 0, 0, 0, 0, 0, 0, 0, 0}
-		marker = '/'
-	}
-	var t [64]byte
-	copy(t[0:], lo[:])
-	copy(t[16:], hi[:])
-	copy(t[32:], roll[:])
-	for i := range 16 {
-		t[48+i] = marker
-	}
-	return t
 }
 
 // Encode converts whole 24-byte blocks of src into 32-byte blocks of dst.
