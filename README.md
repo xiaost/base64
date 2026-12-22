@@ -41,8 +41,8 @@ the arm64 kernels follow the design of [aklomp/base64](https://github.com/aklomp
 Differential tests and fuzz targets against `encoding/base64` compare results, errors and panic values
 for predefined and custom encodings, corrupt and line-wrapped input, streams,
 the zero `Encoding`, and dst/src aliasing.
-CI runs the tests on Go 1.22 and stable;
-locally they also run on SSSE3 and AVX2 under Rosetta 2 (AVX2 with `ROSETTA_ADVERTISE_AVX=1`).
+CI runs the tests on Go 1.22 and stable, on arm64 and on amd64 with AVX2 and with SSSE3 (`-tags noavx2`);
+on a Mac both amd64 kernel sets also run under Rosetta 2 (AVX2 with `ROSETTA_ADVERTISE_AVX=1`).
 
 Still observable after switching the import path:
 

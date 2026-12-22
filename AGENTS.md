@@ -8,9 +8,10 @@ README.md lists the few accepted differences.
 ```sh
 go test -timeout 60s ./...
 go test -tags purego -timeout 60s ./...
-# -count=1: the test cache ignores ROSETTA_ADVERTISE_AVX.
-GOARCH=amd64 go test -count=1 -timeout 120s ./...                          # SSSE3 under Rosetta
-ROSETTA_ADVERTISE_AVX=1 GOARCH=amd64 go test -count=1 -timeout 120s ./...  # AVX2 under Rosetta
+# On a Mac these run under Rosetta, which hides AVX2 without the variable;
+# -count=1: the test cache ignores it.
+GOARCH=amd64 go test -tags noavx2 -timeout 120s ./...                      # SSSE3
+ROSETTA_ADVERTISE_AVX=1 GOARCH=amd64 go test -count=1 -timeout 120s ./...  # AVX2
 go vet ./...
 go test -timeout 60s -run '^$' -fuzz FuzzDecode -fuzztime 30s
 go test -run '^$' -bench . -benchtime=200ms -timeout 60s ./...

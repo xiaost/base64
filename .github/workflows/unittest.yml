@@ -40,5 +40,10 @@ jobs:
       - name: Test purego
         run: go test -tags purego -timeout 60s ./...
 
+      # The runners have AVX2, which leaves the SSSE3 loops unused.
+      - name: Test SSSE3
+        if: runner.arch == 'X64'
+        run: go test -tags noavx2 -timeout 60s ./...
+
       - name: Vet
         run: go vet ./...

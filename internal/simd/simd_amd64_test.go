@@ -3,46 +3,34 @@
 package simd
 
 import (
+	"bytes"
 	stdb64 "encoding/base64"
+	"math/rand"
 	"testing"
 )
 
-func TestEncodeConsumesFinalBlock(t *testing.T) {
-	if !hasAVX2 && !hasSSSE3 {
+// Encode must consume every whole 12-byte block, up to the end of src, and
+// not write past the bytes it reports.
+func TestEncodeBlocks(t *testing.T) {
+	a := [64]byte([]byte(StdAlphabet))
+	e := NewEncoder(&a)
+	if e == nil {
 		t.Skip("no amd64 SIMD support")
 	}
-	var alpha [64]byte
-	copy(alpha[:], StdAlphabet)
-	src := make([]byte, 24)
-	for i := range src {
-		src[i] = byte(i*17 + 3)
-	}
-	want := make([]byte, stdb64.StdEncoding.EncodedLen(len(src)))
-	stdb64.StdEncoding.Encode(want, src)
-
-	if hasAVX2 {
-		testEncodeConsumesFinalBlock(t, &alpha, src, want, 24, 32)
-	}
-	if hasSSSE3 {
-		avx2 := hasAVX2
-		hasAVX2 = false
-		defer func() { hasAVX2 = avx2 }()
-		testEncodeConsumesFinalBlock(t, &alpha, src[:12], want[:16], 12, 16)
-	}
-}
-
-func testEncodeConsumesFinalBlock(t *testing.T, alpha *[64]byte, src, want []byte, ns, nd int) {
-	t.Helper()
-	e := NewEncoder(alpha)
-	if e == nil {
-		t.Fatal("NewEncoder returned nil")
-	}
-	dst := make([]byte, nd)
-	gotD, gotS := e.Encode(dst, src)
-	if gotD != nd || gotS != ns {
-		t.Fatalf("Encode returned nd=%d ns=%d, want nd=%d ns=%d", gotD, gotS, nd, ns)
-	}
-	if string(dst) != string(want) {
-		t.Fatalf("Encode mismatch: got %q want %q", dst, want)
+	src := make([]byte, 100)
+	rand.New(rand.NewSource(1)).Read(src)
+	for n := 0; n <= len(src); n++ {
+		want := stdb64.StdEncoding.EncodeToString(src[:n/12*12])
+		dst := bytes.Repeat([]byte{0xAA}, len(want)+16)
+		nd, ns := e.Encode(dst[:len(want)], src[:n])
+		if nd != len(want) || ns != n/12*12 {
+			t.Fatalf("n=%d: Encode = (%d, %d), want (%d, %d)", n, nd, ns, len(want), n/12*12)
+		}
+		if string(dst[:nd]) != want {
+			t.Fatalf("n=%d: got %q, want %q", n, dst[:nd], want)
+		}
+		if !bytes.Equal(dst[nd:], bytes.Repeat([]byte{0xAA}, 16)) {
+			t.Fatalf("n=%d: wrote past %d bytes", n, nd)
+		}
 	}
 }
