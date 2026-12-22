@@ -18,6 +18,8 @@ go test -run '^$' -bench . -benchtime=200ms -timeout 60s ./...
 ```
 
 ## Rules
+- Edit arm64 code only on arm64 hardware and amd64 code only on amd64
+  hardware; Rosetta 2 does not count as amd64.
 - Kernels consume only whole quanta of plain alphabet bytes;
   whatever they cannot reproduce exactly goes to `encoding/base64` whole.
 - Test differentially against `encoding/base64` (`pairs()`, `noSIMD()`),
