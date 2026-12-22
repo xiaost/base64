@@ -94,6 +94,16 @@ func TestEncodeCompat(t *testing.T) {
 	}
 }
 
+// wrapLines splits s into lines of width bytes, each ended by nl.
+func wrapLines(s string, width int, nl string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i += width {
+		b.WriteString(s[i:min(i+width, len(s))])
+		b.WriteString(nl)
+	}
+	return b.String()
+}
+
 func decodeBoth(t *testing.T, p pair, in string) {
 	t.Helper()
 	wd := make([]byte, p.std.DecodedLen(len(in))+16)
@@ -134,17 +144,10 @@ func TestDecodeNewlines(t *testing.T) {
 	for _, p := range pairs() {
 		enc := p.std.EncodeToString(src)
 		for _, nl := range []string{"\n", "\r\n", "\r"} {
-			for _, every := range []int{1, 4, 63, 64, 76} {
-				var b strings.Builder
-				for i, c := range []byte(enc) {
-					if i > 0 && i%every == 0 {
-						b.WriteString(nl)
-					}
-					b.WriteByte(c)
-				}
-				decodeBoth(t, p, b.String())
-				decodeBoth(t, p, nl+enc+nl)
+			for _, width := range []int{1, 4, 63, 64, 76} {
+				decodeBoth(t, p, strings.TrimSuffix(wrapLines(enc, width, nl), nl))
 			}
+			decodeBoth(t, p, nl+enc+nl)
 		}
 	}
 }
@@ -230,12 +233,7 @@ func TestDecodeWrappedCorrupt(t *testing.T) {
 				width int
 				nl    string
 			}{{64, "\n"}, {64, "\r\n"}, {76, "\n"}, {76, "\r\n"}} {
-				var b strings.Builder
-				for i := 0; i < len(enc); i += c.width {
-					b.WriteString(enc[i:min(i+c.width, len(enc))])
-					b.WriteString(c.nl)
-				}
-				wrapped := b.String()
+				wrapped := wrapLines(enc, c.width, c.nl)
 				decodeBoth(t, p, wrapped)
 				for i := 0; i < len(wrapped); i++ {
 					for _, bad := range []byte{'!', '=', '\n', 0xFF} {
@@ -298,11 +296,14 @@ func TestAppend(t *testing.T) {
 	}
 }
 
-func panics(f func()) (p bool) {
-	defer func() { p = recover() != nil }()
+// recovered returns the value f panics with, or nil.
+func recovered(f func()) (v any) {
+	defer func() { v = recover() }()
 	f()
-	return false
+	return nil
 }
+
+func panics(f func()) bool { return recovered(f) != nil }
 
 // appendDecodeBoth checks AppendDecode parity, including panic parity:
 // with '=' in the alphabet, the stdlib's own AppendDecode under-allocates
@@ -378,47 +379,19 @@ func TestConstructorPanics(t *testing.T) {
 }
 
 // A too-short dst is a contract violation that panics in the stdlib; it
-// must panic here too, whether or not the SIMD path is engaged.
-func TestShortDstPanics(t *testing.T) {
-	src := make([]byte, 300)
+// must panic with the same value here, whether it runs out in a kernel,
+// while bridging quanta before a newline or in the stdlib tail.
+func TestDecodeShortDstPanicValue(t *testing.T) {
+	src := make([]byte, 150)
 	for _, p := range pairs() {
-		enc := []byte(p.std.EncodeToString(src))
-		// dst 10: all-scalar; dst 70/50: SIMD consumes blocks first.
-		for _, m := range []int{0, 10, 70} {
-			if !panics(func() { p.std.Encode(make([]byte, m), src) }) {
-				t.Fatalf("%s dst=%d: stdlib Encode did not panic", p.name, m)
-			}
-			if !panics(func() { p.our.Encode(make([]byte, m), src) }) {
-				t.Fatalf("%s dst=%d: Encode did not panic", p.name, m)
-			}
-		}
-		for _, m := range []int{0, 10, 50} {
-			if !panics(func() { p.std.Decode(make([]byte, m), enc) }) {
-				t.Fatalf("%s dst=%d: stdlib Decode did not panic", p.name, m)
-			}
-			if !panics(func() { p.our.Decode(make([]byte, m), enc) }) {
-				t.Fatalf("%s dst=%d: Decode did not panic", p.name, m)
-			}
-		}
-	}
-}
-
-// A short dst that runs out while bridging quanta before a newline must
-// panic with the same value as the stdlib, not just panic.
-func TestShortDstPanicValue(t *testing.T) {
-	line := strings.Repeat("QUJD", 19) // 76 chars: SIMD stops before the newline
-	enc := []byte(line + "\n" + line + "\n" + line)
-	recovered := func(f func()) (v any) {
-		defer func() { v = recover() }()
-		f()
-		return nil
-	}
-	for _, p := range pairs()[:2] {
-		for m := 0; m < 120; m++ {
-			want := fmt.Sprint(recovered(func() { p.std.Decode(make([]byte, m), enc) }))
-			got := fmt.Sprint(recovered(func() { p.our.Decode(make([]byte, m), enc) }))
-			if got != want {
-				t.Fatalf("%s dst=%d: panic %q, want %q", p.name, m, got, want)
+		enc := p.std.EncodeToString(src)
+		for _, in := range []string{enc, wrapLines(enc, 76, "\n")} {
+			for m := range src {
+				want := recovered(func() { p.std.Decode(make([]byte, m), []byte(in)) })
+				got := recovered(func() { p.our.Decode(make([]byte, m), []byte(in)) })
+				if want == nil || fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Fatalf("%s %q dst=%d: panic %v, want %v", p.name, in, m, got, want)
+				}
 			}
 		}
 	}
@@ -440,12 +413,7 @@ func TestDecodeFinalQuantum(t *testing.T) {
 	}
 	run := func(decode func(dst, src []byte) (int, error), m int, in string) (r result) {
 		dst := make([]byte, m)
-		defer func() {
-			if v := recover(); v != nil {
-				r.val = fmt.Sprint(v)
-			}
-		}()
-		r.n, r.err = decode(dst, []byte(in))
+		r.val = fmt.Sprint(recovered(func() { r.n, r.err = decode(dst, []byte(in)) }))
 		r.out = string(dst[:r.n])
 		return r
 	}
@@ -547,14 +515,11 @@ func TestZeroEncoding(t *testing.T) {
 	check("AppendEncode", ours.AppendEncode([]byte("x"), src), std.AppendEncode([]byte("x"), src))
 	// Trailing NULs are padding to AppendDecode's sizing but decode as
 	// data, so it panics like equals63 does; so must ours.
-	try := func(f func() ([]byte, error)) (s string) {
-		defer func() {
-			if v := recover(); v != nil {
-				s = fmt.Sprint("panic: ", v)
-			}
-		}()
-		b, err := f()
-		return fmt.Sprint(b, err)
+	try := func(f func() ([]byte, error)) string {
+		var b []byte
+		var err error
+		v := recovered(func() { b, err = f() })
+		return fmt.Sprint(b, err, " panic: ", v)
 	}
 	for _, in := range []string{"", "AAAA", "QUJD\n==\x00", strings.Repeat("QUJD", 40)} {
 		check("DecodeString "+in, try(func() ([]byte, error) { return ours.DecodeString(in) }),
@@ -589,9 +554,7 @@ func TestEncodeShortDstPanicValue(t *testing.T) {
 	r.Read(raw)
 	run := func(encode func(dst, src []byte), m int, src []byte) (dst []byte, v any) {
 		dst = make([]byte, m)
-		defer func() { v = recover() }()
-		encode(dst, src)
-		return dst, nil
+		return dst, recovered(func() { encode(dst, src) })
 	}
 	for _, p := range pairs() {
 		for _, n := range []int{11, 12, 13, 23, 24, 25, 47, 48, 49, 72, 100, 130} {
@@ -659,21 +622,12 @@ func TestDecodeExactDst(t *testing.T) {
 	}
 }
 
-func TestSIMDActive(t *testing.T) {
-	t.Logf("kernels: %q", simd.Active())
-	t.Logf("std enc=%v dec=%v", StdEncoding.enc != nil, StdEncoding.dec != nil)
-	t.Logf("url enc=%v dec=%v", URLEncoding.enc != nil, URLEncoding.dec != nil)
-	t.Logf("custom enc=%v dec=%v",
-		NewEncoding(cryptAlpha).enc != nil, NewEncoding(cryptAlpha).dec != nil)
-}
-
 // When a kernel set is active, the predefined std/URL encodings must engage
-// it. A typo in the alphabet constants (encodeStd/encodeURL here or
-// stdAlphabet/urlAlphabet in internal/simd) would make NewEncoder/NewDecoder
-// return nil and silently fall back to the stdlib for the whole library; the
-// differential tests stay green because the fallback also matches the stdlib.
-// This asserts the fast path is actually wired up.
+// it: if NewEncoder or NewDecoder wrongly returned nil, the whole library
+// would silently fall back to the stdlib, and the differential tests stay
+// green because the fallback also matches the stdlib.
 func TestSIMDEngaged(t *testing.T) {
+	t.Logf("kernels: %q", simd.Active())
 	if simd.Active() == "" {
 		t.Skip("no SIMD kernels on this platform")
 	}

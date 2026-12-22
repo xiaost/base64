@@ -12,9 +12,6 @@ import (
 var benchSizes = []int{32, 128, 256, 1 << 10, 4 << 10, 64 << 10}
 
 func label(n int) string {
-	if n >= 1<<20 {
-		return fmt.Sprintf("%dM", n>>20)
-	}
 	if n >= 1<<10 {
 		return fmt.Sprintf("%dK", n>>10)
 	}
@@ -46,17 +43,13 @@ func BenchmarkDecodeWrapped(b *testing.B) {
 	r := rand.New(rand.NewSource(44))
 	src := make([]byte, 1<<20)
 	r.Read(src)
-	enc := []byte(StdEncoding.EncodeToString(src))
+	enc := StdEncoding.EncodeToString(src)
 	for _, c := range []struct {
 		name string
 		n    int
 		nl   string
 	}{{"pem64", 64, "\n"}, {"mime76", 76, "\r\n"}} {
-		var in []byte
-		for i := 0; i < len(enc); i += c.n {
-			in = append(in, enc[i:min(i+c.n, len(enc))]...)
-			in = append(in, c.nl...)
-		}
+		in := []byte(wrapLines(enc, c.n, c.nl))
 		dst := make([]byte, StdEncoding.DecodedLen(len(in)))
 		b.Run("simd/"+c.name, func(b *testing.B) {
 			b.SetBytes(int64(len(in)))
@@ -120,8 +113,8 @@ func BenchmarkDecodeBlocks(b *testing.B) {
 	}
 }
 
-// BenchmarkDecodeCustom covers the 64-character LUT block and its tails;
-// 60 chars stays below the block and measures the stdlib fallback.
+// BenchmarkDecodeCustom covers the LUT kernel for custom alphabets below
+// and at its 64-char loop, and with a tail after it.
 func BenchmarkDecodeCustom(b *testing.B) {
 	e := NewEncoding(cryptAlpha)
 	if e.dec == nil {
@@ -148,14 +141,7 @@ func BenchmarkStreamDecode(b *testing.B) {
 	raw := make([]byte, 192<<10)
 	rand.New(rand.NewSource(45)).Read(raw)
 	plain := StdEncoding.EncodeToString(raw)
-	wrap := func(width int) string {
-		var w strings.Builder
-		for i := 0; i < len(plain); i += width {
-			w.WriteString(plain[i:min(i+width, len(plain))])
-			w.WriteString("\r\n")
-		}
-		return w.String()
-	}
+	wrap := func(width int) string { return wrapLines(plain, width, "\r\n") }
 	run := func(b *testing.B, r func(string) io.Reader, in string) {
 		b.SetBytes(int64(len(in)))
 		b.ReportAllocs()

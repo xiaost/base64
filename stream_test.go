@@ -139,10 +139,7 @@ func TestStreamEncoderCloseAfterPanic(t *testing.T) {
 	ge.Write([]byte("ab"))
 	we.Write([]byte("ab"))
 	for _, c := range []io.WriteCloser{ge, we} {
-		func() {
-			defer func() { recover() }()
-			c.Close()
-		}()
+		panics(func() { c.Close() })
 	}
 	gerr, werr := ge.Close(), we.Close()
 	if gerr != werr || got.String() != want.String() {
@@ -166,11 +163,7 @@ func TestStreamDecoderReads(t *testing.T) {
 			in := []byte(p.std.EncodeToString(raw))
 			if width := []int{0, 64, 76, 77}[r.Intn(4)]; width > 0 {
 				nl := []string{"\n", "\r\n"}[r.Intn(2)]
-				var w []byte
-				for i := 0; i < len(in); i += width {
-					w = append(append(w, in[i:min(i+width, len(in))]...), nl...)
-				}
-				in = w
+				in = []byte(wrapLines(string(in), width, nl))
 			}
 			for k := r.Intn(4); k > 0; k-- {
 				i := r.Intn(len(in) + 1)
