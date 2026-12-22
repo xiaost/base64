@@ -77,7 +77,7 @@ func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
 		// Only plain quanta: a padded one decodes differently when
 		// followed by more data ("trailing garbage"), so it must stay in
 		// the stdlib tail with everything after it.
-		for len(src)-ns >= 4 {
+		for len(src)-ns >= 4 && !isNewline(src[ns]) {
 			q := src[ns : ns+4]
 			v0, v1, v2, v3 := e.dmap[q[0]], e.dmap[q[1]], e.dmap[q[2]], e.dmap[q[3]]
 			if v0|v1|v2|v3 >= 0x40 {

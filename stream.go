@@ -212,7 +212,7 @@ func dropNewlines(b []byte) int {
 		i = j + 1
 		if k >= 8 && i < 16*k {
 			for _, c := range b[i:] {
-				if c != '\r' && c != '\n' {
+				if !isNewline(c) {
 					b[n] = c
 					n++
 				}
