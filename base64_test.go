@@ -305,6 +305,21 @@ func recovered(f func()) (v any) {
 
 func panics(f func()) bool { return recovered(f) != nil }
 
+// result is all that a Decode call shows: its returns, output and panic value.
+type result struct {
+	n        int
+	err      error
+	out, val string
+}
+
+// decodeResult decodes in into a dst of m bytes.
+func decodeResult(decode func(dst, src []byte) (int, error), m int, in string) (r result) {
+	dst := make([]byte, m)
+	r.val = fmt.Sprint(recovered(func() { r.n, r.err = decode(dst, []byte(in)) }))
+	r.out = string(dst[:r.n])
+	return r
+}
+
 // appendDecodeBoth checks AppendDecode parity, including panic parity:
 // with '=' in the alphabet, the stdlib's own AppendDecode under-allocates
 // (it strips trailing '=' as padding although it decodes as data) and
@@ -406,17 +421,6 @@ func TestDecodeFinalQuantum(t *testing.T) {
 		"QQ", "QUI", "QB", "QUJ", "Q", "Q=", "Q==", "Q===", "QQ=", "QQ=A",
 		"====", "A===", "=QQ=", "QQ==\n", "QQ\n==", "QQ==QQ==", "QQ!=", "Q\xffI=",
 	}
-	type result struct {
-		n        int
-		err      error
-		out, val string
-	}
-	run := func(decode func(dst, src []byte) (int, error), m int, in string) (r result) {
-		dst := make([]byte, m)
-		r.val = fmt.Sprint(recovered(func() { r.n, r.err = decode(dst, []byte(in)) }))
-		r.out = string(dst[:r.n])
-		return r
-	}
 	r := rand.New(rand.NewSource(11))
 	raw := make([]byte, 96)
 	r.Read(raw)
@@ -432,7 +436,7 @@ func TestDecodeFinalQuantum(t *testing.T) {
 				decodeBoth(t, p, in)
 				full := p.std.DecodedLen(len(in))
 				for m := max(0, full-4); m < full; m++ {
-					want, got := run(p.std.Decode, m, in), run(p.our.Decode, m, in)
+					want, got := decodeResult(p.std.Decode, m, in), decodeResult(p.our.Decode, m, in)
 					if got != want {
 						t.Fatalf("%s %q dst=%d: got %+v, want %+v", p.name, in, m, got, want)
 					}
@@ -602,21 +606,12 @@ func TestDecodeExactDst(t *testing.T) {
 		for _, n := range []int{1, 46, 47, 48, 49, 95, 96, 97, 300} {
 			src := make([]byte, n)
 			r.Read(src)
-			enc := []byte(p.std.EncodeToString(src))
-			want := make([]byte, n)
-			got := make([]byte, n)
-			var wn, gn int
-			var werr, gerr error
+			enc := p.std.EncodeToString(src)
 			// For equals63 even the stdlib panics here: padding '='
 			// decodes as data and overflows the exact-size dst.
-			wp := panics(func() { wn, werr = p.std.Decode(want, enc) })
-			gp := panics(func() { gn, gerr = p.our.Decode(got, enc) })
-			if gp != wp {
-				t.Fatalf("%s n=%d: exact-dst panic mismatch: %v vs %v", p.name, n, gp, wp)
-			}
-			if !wp && (gn != wn || gerr != werr || !bytes.Equal(got[:gn], want[:wn])) {
-				t.Fatalf("%s n=%d: exact-dst decode mismatch: (%d, %v) vs (%d, %v)",
-					p.name, n, gn, gerr, wn, werr)
+			want, got := decodeResult(p.std.Decode, n, enc), decodeResult(p.our.Decode, n, enc)
+			if got != want {
+				t.Fatalf("%s n=%d: exact-dst decode: got %+v, want %+v", p.name, n, got, want)
 			}
 		}
 	}

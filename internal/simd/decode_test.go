@@ -19,12 +19,11 @@ func TestDecodeQuanta(t *testing.T) {
 	r.Read(raw)
 	for _, alpha := range []string{
 		StdAlphabet, URLAlphabet, cryptAlpha,
-		StdAlphabet[:62] + "~!",       // highest char of the 128-entry LUT
-		StdAlphabet[:62] + "!\x7f",    // first char past it: 256-entry LUT
-		StdAlphabet[:62] + "\x80\xff", // high bytes: 256-entry LUT
+		StdAlphabet[:62] + "~!",       // arm64: highest char for 16-char blocks
+		StdAlphabet[:62] + "!\x7f",    // arm64: first char that needs 64-char blocks
+		StdAlphabet[:62] + "\x80\xff", // arm64: high bytes, 64-char blocks
 	} {
-		var a [64]byte
-		copy(a[:], alpha)
+		a := [64]byte([]byte(alpha))
 		d := NewDecoder(&a)
 		if d == nil {
 			continue
