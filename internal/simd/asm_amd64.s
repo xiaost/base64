@@ -24,14 +24,21 @@ DATA encShuf<>+16(SB)/8, $0x0809070805060405
 DATA encShuf<>+24(SB)/8, $0x0E0F0D0E0B0C0A0B
 GLOBL encShuf<>(SB), RODATA|NOPTR, $32
 
-DATA encConst<>+0(SB)/4, $0x0FC0FC00  // mask for indices 0 and 2
-DATA encConst<>+4(SB)/4, $0x04000040  // mulhi shifts
-DATA encConst<>+8(SB)/4, $0x003F03F0  // mask for indices 1 and 3
-DATA encConst<>+12(SB)/4, $0x01000010 // mullo shifts
-DATA encConst<>+16(SB)/1, $51
-DATA encConst<>+17(SB)/1, $26
-DATA encConst<>+18(SB)/1, $13
-GLOBL encConst<>(SB), RODATA|NOPTR, $20
+DATA encConst<>+0(SB)/8, $0x0FC0FC000FC0FC00 // mask for indices 0 and 2
+DATA encConst<>+8(SB)/8, $0x0FC0FC000FC0FC00
+DATA encConst<>+16(SB)/8, $0x0400004004000040 // mulhi shifts
+DATA encConst<>+24(SB)/8, $0x0400004004000040
+DATA encConst<>+32(SB)/8, $0x003F03F0003F03F0 // mask for indices 1 and 3
+DATA encConst<>+40(SB)/8, $0x003F03F0003F03F0
+DATA encConst<>+48(SB)/8, $0x0100001001000010 // mullo shifts
+DATA encConst<>+56(SB)/8, $0x0100001001000010
+DATA encConst<>+64(SB)/8, $0x3333333333333333 // 51
+DATA encConst<>+72(SB)/8, $0x3333333333333333
+DATA encConst<>+80(SB)/8, $0x1A1A1A1A1A1A1A1A // 26
+DATA encConst<>+88(SB)/8, $0x1A1A1A1A1A1A1A1A
+DATA encConst<>+96(SB)/8, $0x0D0D0D0D0D0D0D0D // 13
+DATA encConst<>+104(SB)/8, $0x0D0D0D0D0D0D0D0D
+GLOBL encConst<>(SB), RODATA|NOPTR, $112
 
 // dword = c0<<18|c1<<12|c2<<6|c3 as LE bytes [b2,b1,b0,0] -> [b0,b1,b2,...]
 DATA decShuf<>+0(SB)/8, $0x090A040506000102
@@ -50,10 +57,13 @@ DATA decPerm<>+24(SB)/4, $7
 DATA decPerm<>+28(SB)/4, $7
 GLOBL decPerm<>(SB), RODATA|NOPTR, $32
 
-DATA decConst<>+0(SB)/4, $0x01400140 // maddubs: c0*64 + c1
-DATA decConst<>+4(SB)/4, $0x00011000 // madd: w0*4096 + w1
-DATA decConst<>+8(SB)/1, $0x0F
-GLOBL decConst<>(SB), RODATA|NOPTR, $12
+DATA decConst<>+0(SB)/8, $0x0140014001400140 // maddubs: c0*64 + c1
+DATA decConst<>+8(SB)/8, $0x0140014001400140
+DATA decConst<>+16(SB)/8, $0x0001100000011000 // madd: w0*4096 + w1
+DATA decConst<>+24(SB)/8, $0x0001100000011000
+DATA decConst<>+32(SB)/8, $0x0F0F0F0F0F0F0F0F // nibble mask
+DATA decConst<>+40(SB)/8, $0x0F0F0F0F0F0F0F0F
+GLOBL decConst<>(SB), RODATA|NOPTR, $48
 
 // func encodeAVX2(dst, src *byte, blocks int, lut *byte)
 // blocks > 0; consumes blocks*24 bytes, writes blocks*32 bytes.
@@ -65,13 +75,13 @@ TEXT ·encodeAVX2(SB), NOSPLIT, $0-32
 
 	VBROADCASTI128 (DX), Y7
 	VMOVDQU        encShuf<>(SB), Y6
-	VPBROADCASTD   encConst<>+0(SB), Y8
-	VPBROADCASTD   encConst<>+4(SB), Y9
-	VPBROADCASTD   encConst<>+8(SB), Y10
-	VPBROADCASTD   encConst<>+12(SB), Y11
-	VPBROADCASTB   encConst<>+16(SB), Y12
-	VPBROADCASTB   encConst<>+17(SB), Y13
-	VPBROADCASTB   encConst<>+18(SB), Y14
+	VBROADCASTI128 encConst<>+0(SB), Y8
+	VBROADCASTI128 encConst<>+16(SB), Y9
+	VBROADCASTI128 encConst<>+32(SB), Y10
+	VBROADCASTI128 encConst<>+48(SB), Y11
+	VBROADCASTI128 encConst<>+64(SB), Y12
+	VBROADCASTI128 encConst<>+80(SB), Y13
+	VBROADCASTI128 encConst<>+96(SB), Y14
 
 enloop:
 	VMOVDQU     (SI), X0
@@ -115,9 +125,9 @@ TEXT ·decodeAVX2(SB), NOSPLIT, $0-40
 	VBROADCASTI128 16(DX), Y11 // hi-nibble mask
 	VBROADCASTI128 32(DX), Y12 // roll lut
 	VBROADCASTI128 48(DX), Y13 // marker char
-	VPBROADCASTD   decConst<>+0(SB), Y8
-	VPBROADCASTD   decConst<>+4(SB), Y7
-	VPBROADCASTB   decConst<>+8(SB), Y9
+	VBROADCASTI128 decConst<>+0(SB), Y8
+	VBROADCASTI128 decConst<>+16(SB), Y7
+	VBROADCASTI128 decConst<>+32(SB), Y9
 	VMOVDQU        decShuf<>(SB), Y6
 	VMOVDQU        decPerm<>(SB), Y5
 	XORQ           AX, AX
@@ -169,29 +179,15 @@ TEXT ·encodeSSE(SB), NOSPLIT, $0-32
 	MOVQ blocks+16(FP), CX
 	MOVQ lut+24(FP), DX
 
-	MOVOU  (DX), X7
-	MOVOU  encShuf<>(SB), X6
-	MOVL   $0x0FC0FC00, AX
-	MOVQ   AX, X8
-	PSHUFD $0, X8, X8
-	MOVL   $0x04000040, AX
-	MOVQ   AX, X9
-	PSHUFD $0, X9, X9
-	MOVL   $0x003F03F0, AX
-	MOVQ   AX, X10
-	PSHUFD $0, X10, X10
-	MOVL   $0x01000010, AX
-	MOVQ   AX, X11
-	PSHUFD $0, X11, X11
-	MOVL   $0x33333333, AX
-	MOVQ   AX, X12
-	PSHUFD $0, X12, X12 // 51 in every byte
-	MOVL   $0x1A1A1A1A, AX
-	MOVQ   AX, X13
-	PSHUFD $0, X13, X13 // 26 in every byte
-	MOVL   $0x0D0D0D0D, AX
-	MOVQ   AX, X14
-	PSHUFD $0, X14, X14 // 13 in every byte
+	MOVOU (DX), X7
+	MOVOU encShuf<>(SB), X6
+	MOVOU encConst<>+0(SB), X8
+	MOVOU encConst<>+16(SB), X9
+	MOVOU encConst<>+32(SB), X10
+	MOVOU encConst<>+48(SB), X11
+	MOVOU encConst<>+64(SB), X12
+	MOVOU encConst<>+80(SB), X13
+	MOVOU encConst<>+96(SB), X14
 
 	DECQ CX
 	JZ   enslast
@@ -248,22 +244,16 @@ TEXT ·decodeSSE(SB), NOSPLIT, $0-40
 	MOVQ blocks+16(FP), CX
 	MOVQ tab+24(FP), DX
 
-	MOVOU  (DX), X10   // lo-nibble mask
-	MOVOU  16(DX), X11 // hi-nibble mask
-	MOVOU  32(DX), X12 // roll lut
-	MOVOU  48(DX), X13 // marker char
-	MOVL   $0x01400140, AX
-	MOVQ   AX, X8
-	PSHUFD $0, X8, X8
-	MOVL   $0x00011000, AX
-	MOVQ   AX, X7
-	PSHUFD $0, X7, X7
-	MOVL   $0x0F0F0F0F, AX
-	MOVQ   AX, X9
-	PSHUFD $0, X9, X9
-	MOVOU  decShuf<>(SB), X6
-	PXOR   X5, X5
-	XORQ   AX, AX
+	MOVOU (DX), X10   // lo-nibble mask
+	MOVOU 16(DX), X11 // hi-nibble mask
+	MOVOU 32(DX), X12 // roll lut
+	MOVOU 48(DX), X13 // marker char
+	MOVOU decConst<>+0(SB), X8
+	MOVOU decConst<>+16(SB), X7
+	MOVOU decConst<>+32(SB), X9
+	MOVOU decShuf<>(SB), X6
+	PXOR  X5, X5
+	XORQ  AX, AX
 
 desloop:
 	MOVOU (SI), X0
