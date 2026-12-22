@@ -1,10 +1,10 @@
 //go:build !purego
 
-// AVX2 base64 kernels, after Wojciech Muła's algorithms
+// AVX2 and SSSE3 base64 kernels, after Wojciech Muła's algorithms
 // (http://0x80.pl/notesen/2016-01-12-sse-base64-encoding.html).
 //
 // Encode: each 32-byte output block consumes 24 input bytes. The input is
-// loaded as two 16-byte halves (offsets 0 and 12), each lane shuffled so
+// loaded as two 16-byte halves (offsets 0 and 8), each lane shuffled so
 // every dword holds one 24-bit group, then mulhi/mullo shifts isolate the
 // four 6-bit indices per dword. Translation to ASCII adds a per-range
 // offset selected by pshufb from a 16-byte lut.
@@ -20,8 +20,8 @@
 
 DATA encShuf<>+0(SB)/8, $0x0405030401020001
 DATA encShuf<>+8(SB)/8, $0x0A0B090A07080607
-DATA encShuf<>+16(SB)/8, $0x0405030401020001
-DATA encShuf<>+24(SB)/8, $0x0A0B090A07080607
+DATA encShuf<>+16(SB)/8, $0x0809070805060405
+DATA encShuf<>+24(SB)/8, $0x0E0F0D0E0B0C0A0B
 GLOBL encShuf<>(SB), RODATA|NOPTR, $32
 
 DATA encConst<>+0(SB)/4, $0x0FC0FC00  // mask for indices 0 and 2
@@ -56,8 +56,7 @@ DATA decConst<>+8(SB)/1, $0x0F
 GLOBL decConst<>(SB), RODATA|NOPTR, $12
 
 // func encodeAVX2(dst, src *byte, blocks int, lut *byte)
-// blocks > 0; consumes blocks*24 bytes (reading blocks*24+4),
-// writes blocks*32 bytes.
+// blocks > 0; consumes blocks*24 bytes, writes blocks*32 bytes.
 TEXT ·encodeAVX2(SB), NOSPLIT, $0-32
 	MOVQ dst+0(FP), DI
 	MOVQ src+8(FP), SI
@@ -76,7 +75,7 @@ TEXT ·encodeAVX2(SB), NOSPLIT, $0-32
 
 enloop:
 	VMOVDQU     (SI), X0
-	VINSERTI128 $1, 12(SI), Y0, Y0
+	VINSERTI128 $1, 8(SI), Y0, Y0
 	VPSHUFB     Y6, Y0, Y0
 
 	// dword bytes -> [idx0, idx1, idx2, idx3]
@@ -100,49 +99,6 @@ enloop:
 	DECQ    CX
 	JNZ     enloop
 
-	VZEROUPPER
-	RET
-
-// func encodeAVX2Last(dst, src *byte, lut *byte)
-// Like encodeAVX2, but handles one final 24-byte block without reading
-// past src+24.
-TEXT ·encodeAVX2Last(SB), NOSPLIT, $0-24
-	MOVQ dst+0(FP), DI
-	MOVQ src+8(FP), SI
-	MOVQ lut+16(FP), DX
-
-	VBROADCASTI128 (DX), Y7
-	VMOVDQU        encShuf<>(SB), Y6
-	VPBROADCASTD   encConst<>+0(SB), Y8
-	VPBROADCASTD   encConst<>+4(SB), Y9
-	VPBROADCASTD   encConst<>+8(SB), Y10
-	VPBROADCASTD   encConst<>+12(SB), Y11
-	VPBROADCASTB   encConst<>+16(SB), Y12
-	VPBROADCASTB   encConst<>+17(SB), Y13
-	VPBROADCASTB   encConst<>+18(SB), Y14
-
-	VMOVDQU     (SI), X0
-	VMOVDQU     8(SI), X1
-	VPSRLDQ     $4, X1, X1
-	VINSERTI128 $1, X1, Y0, Y0
-	VPSHUFB     Y6, Y0, Y0
-
-	// dword bytes -> [idx0, idx1, idx2, idx3]
-	VPAND    Y8, Y0, Y1
-	VPMULHUW Y9, Y1, Y1
-	VPAND    Y10, Y0, Y2
-	VPMULLW  Y11, Y2, Y2
-	VPOR     Y2, Y1, Y0
-
-	// ASCII translation: shift = lut[idx<26 ? 13 : satsub(idx,51)]
-	VPSUBUSB Y12, Y0, Y1
-	VPCMPGTB Y0, Y13, Y2
-	VPAND    Y14, Y2, Y2
-	VPOR     Y2, Y1, Y1
-	VPSHUFB  Y1, Y7, Y1
-	VPADDB   Y1, Y0, Y0
-
-	VMOVDQU Y0, (DI)
 	VZEROUPPER
 	RET
 
@@ -205,8 +161,8 @@ dedone:
 	RET
 
 // func encodeSSE(dst, src *byte, blocks int, lut *byte)
-// SSSE3 variant of encodeAVX2: blocks > 0; consumes blocks*12 bytes
-// (reading blocks*12+4), writes blocks*16 bytes.
+// SSSE3 variant of encodeAVX2: blocks > 0; consumes blocks*12 bytes,
+// writes blocks*16 bytes.
 TEXT ·encodeSSE(SB), NOSPLIT, $0-32
 	MOVQ dst+0(FP), DI
 	MOVQ src+8(FP), SI
@@ -237,8 +193,13 @@ TEXT ·encodeSSE(SB), NOSPLIT, $0-32
 	MOVQ   AX, X14
 	PSHUFD $0, X14, X14 // 13 in every byte
 
+	DECQ CX
+	JZ   enslast
+
 ensloop:
-	MOVOU  (SI), X0
+	MOVOU (SI), X0 // includes 4 bytes of the next block
+
+ensblock:
 	PSHUFB X6, X0
 
 	// dword bytes -> [idx0, idx1, idx2, idx3]
@@ -264,68 +225,18 @@ ensloop:
 	ADDQ  $12, SI
 	ADDQ  $16, DI
 	DECQ  CX
-	JNZ   ensloop
-	RET
+	JGT   ensloop
+	JLT   ensdone
 
-// func encodeSSELast(dst, src *byte, lut *byte)
-// Like encodeSSE, but handles one final 12-byte block without reading
-// past src+12.
-TEXT ·encodeSSELast(SB), NOSPLIT, $0-24
-	MOVQ dst+0(FP), DI
-	MOVQ src+8(FP), SI
-	MOVQ lut+16(FP), DX
+enslast:
+	// The last block: read only its 12 bytes.
+	MOVQ       (SI), X0
+	MOVL       8(SI), AX
+	MOVQ       AX, X1
+	PUNPCKLQDQ X1, X0
+	JMP        ensblock
 
-	MOVOU  (DX), X7
-	MOVOU  encShuf<>(SB), X6
-	MOVL   $0x0FC0FC00, AX
-	MOVQ   AX, X8
-	PSHUFD $0, X8, X8
-	MOVL   $0x04000040, AX
-	MOVQ   AX, X9
-	PSHUFD $0, X9, X9
-	MOVL   $0x003F03F0, AX
-	MOVQ   AX, X10
-	PSHUFD $0, X10, X10
-	MOVL   $0x01000010, AX
-	MOVQ   AX, X11
-	PSHUFD $0, X11, X11
-	MOVL   $0x33333333, AX
-	MOVQ   AX, X12
-	PSHUFD $0, X12, X12 // 51 in every byte
-	MOVL   $0x1A1A1A1A, AX
-	MOVQ   AX, X13
-	PSHUFD $0, X13, X13 // 26 in every byte
-	MOVL   $0x0D0D0D0D, AX
-	MOVQ   AX, X14
-	PSHUFD $0, X14, X14 // 13 in every byte
-
-	MOVQ   (SI), X0
-	MOVQ   4(SI), X1
-	PSRLDQ $4, X1
-	PSLLDQ $8, X1
-	POR    X1, X0
-	PSHUFB X6, X0
-
-	// dword bytes -> [idx0, idx1, idx2, idx3]
-	MOVOU   X0, X1
-	PAND    X8, X1
-	PMULHUW X9, X1
-	PAND    X10, X0
-	PMULLW  X11, X0
-	POR     X1, X0
-
-	// ASCII translation: shift = lut[idx<26 ? 13 : satsub(idx,51)]
-	MOVOU   X0, X1
-	PSUBUSB X12, X1
-	MOVOU   X13, X2
-	PCMPGTB X0, X2
-	PAND    X14, X2
-	POR     X2, X1
-	MOVOU   X7, X2
-	PSHUFB  X1, X2
-	PADDB   X2, X0
-
-	MOVOU X0, (DI)
+ensdone:
 	RET
 
 // func decodeSSE(dst, src *byte, blocks int, tab *byte) int
