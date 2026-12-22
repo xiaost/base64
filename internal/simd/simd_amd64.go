@@ -75,13 +75,13 @@ func NewDecoder(alphabet *[64]byte) *Decoder {
 // blocks of dst (32 and 16 bytes). It returns the number of bytes written
 // and consumed.
 func (e *Encoder) Encode(dst, src []byte) (nd, ns int) {
-	if hasAVX2 {
-		if n := min(len(src)/24, len(dst)/32); n > 0 {
-			encodeAVX2(&dst[0], &src[0], n, &e.lut[0])
-			nd, ns = n*32, n*24
-		}
+	n := min(len(src)/12, len(dst)/16)
+	if hasAVX2 && n >= 2 {
+		encodeAVX2(&dst[0], &src[0], n/2, &e.lut[0])
+		nd, ns = n/2*32, n/2*24
+		n %= 2
 	}
-	if n := min((len(src)-ns)/12, (len(dst)-nd)/16); n > 0 {
+	if n > 0 {
 		encodeSSE(&dst[nd], &src[ns], n, &e.lut[0])
 		nd += n * 16
 		ns += n * 12
@@ -95,16 +95,16 @@ func (e *Encoder) Encode(dst, src []byte) (nd, ns int) {
 // first block containing a byte that is not part of the alphabet (padding,
 // newlines, garbage). It returns the number of bytes written and consumed.
 func (d *Decoder) Decode(dst, src []byte) (nd, ns int) {
-	if hasAVX2 {
-		if n := min(len(src)/32, len(dst)/24); n > 0 {
-			ns = decodeAVX2(&dst[0], &src[0], n, &d.tab[0])
-			nd = ns / 4 * 3
-			if ns < n*32 {
-				return nd, ns // stopped at an invalid byte
-			}
+	n := min(len(src)/16, len(dst)/12)
+	if hasAVX2 && n >= 2 {
+		ns = decodeAVX2(&dst[0], &src[0], n/2, &d.tab[0])
+		nd = ns / 4 * 3
+		if ns < n/2*32 || ns == len(src) {
+			return nd, ns // stopped at an invalid byte, or done
 		}
+		n %= 2
 	}
-	if n := min((len(src)-ns)/16, (len(dst)-nd)/12); n > 0 {
+	if n > 0 {
 		s := decodeSSE(&dst[nd], &src[ns], n, &d.tab[0])
 		nd += s / 4 * 3
 		ns += s
