@@ -7,20 +7,21 @@
 // over the 64-byte alphabet maps them to ASCII; ST4 interleaves the 4
 // output chars. A trailing 24-byte block repeats this on 8-byte lanes.
 //
-// Decode (alphabets with bytes from 0x7F up): LD4 de-interleaves 64 input chars; the
-// 256-byte LUT (invalid = 0xFF) is applied as a TBL plus three chained
-// TBX over 64-byte chunks (TBX keeps the destination lane when the index
-// is out of range, so the chain reconstructs the full 256-byte lookup);
-// any byte >= 0x40 in the result marks an invalid char and stops the loop
-// before the block is consumed; shift-inserts repack 6-bit values and ST3
-// interleaves the 3 output bytes.
+// Decode (alphabets with bytes from 0x7F up): LD4 de-interleaves 64 input
+// chars; the 256-byte LUT (invalid = 0xFF) is applied as a TBL plus three
+// chained TBX over 64-byte chunks (TBX keeps the destination lane when the
+// index is out of range, so the chain reconstructs the full 256-byte
+// lookup); any byte >= 0x40 in the result marks an invalid char and stops
+// the loop before the block is consumed; shift-inserts repack 6-bit values
+// and ST3 interleaves the 3 output bytes.
 //
-// Decode (custom alphabets below 0x7F): same frame, but a 128-entry LUT:
-// TBL over chars 0..63 plus TBX over chars 64..126, indexed by the char
-// minus 63 with unsigned saturation (so chars 0..63 hit entry 0, which is
-// 0, and chars from 0x7F up keep an index >= 64, which marks them
-// invalid). The two lookups are independent and OR together. Trailing
-// 16-char blocks are decoded in-order like the std/URL kernel's.
+// Decode (custom alphabets below 0x7F): same frame, but only the first 127
+// entries of the LUT: TBL over chars 0..63 plus TBX over chars 64..126,
+// indexed by the char minus 63 with unsigned saturation (so chars 0..63 hit
+// entry 0, which is set to 0, and chars from 0x7F up keep an index >= 64,
+// which marks them invalid). The two lookups are independent and OR
+// together. Trailing 16-char blocks are decoded in-order like the std/URL
+// kernel's.
 //
 // Decode (std/URL alphabets): same LD4/repack/ST3 frame, but chars are
 // classified by hi/lo-nibble pshufb-style masks (Muła's scheme, one AND
@@ -29,7 +30,7 @@
 // Trailing 16-char blocks are decoded in-order, packing the four quanta
 // inside each dword and compacting with TBL.
 //
-// Both decoders take any multiple of 4 chars of at least one block: a
+// All decoders take any multiple of 4 chars of at least one block: a
 // remainder shorter than a block is decoded by re-running the block that
 // ends there, overlapping chars (and identical output bytes) already
 // decoded. If that block fails, its overlap is not counted as consumed.
@@ -45,12 +46,69 @@ GLOBL decShufN<>(SB), RODATA|NOPTR, $16
 // UQSUB Vd.16B, Vn.16B, Vm.16B, which the Go assembler lacks.
 #define UQSUB(m, n, d) WORD $(0x6E202C00 | (m)<<16 | (n)<<5 | (d))
 
-// OUT = lut[IN] for the 128-entry LUT in V8-V15; V16 holds 63 in every lane.
+// OUT = lut[IN] for chars below 0x7F, lut[0:64] in V8-V11 and lut[63:127]
+// in V12-V15 with entry 0 cleared; V16 holds 63 in every lane.
 #define DECODE_ASCII(IN, OUT, TMP, in, tmp) \
 	UQSUB(16, in, tmp) \
 	VTBL IN.B16, [V8.B16, V9.B16, V10.B16, V11.B16], OUT.B16 \
 	VTBX TMP.B16, [V12.B16, V13.B16, V14.B16, V15.B16], TMP.B16 \
 	VORR TMP.B16, OUT.B16, OUT.B16
+
+// OUT = lut[IN] for the 256-byte LUT in V8-V23; V24 holds 64 in every lane.
+#define DECODE_BYTE(IN, OUT) \
+	VTBL IN.B16, [V8.B16, V9.B16, V10.B16, V11.B16], OUT.B16 \
+	VSUB V24.B16, IN.B16, V25.B16 \
+	VTBX V25.B16, [V12.B16, V13.B16, V14.B16, V15.B16], OUT.B16 \
+	VSUB V24.B16, V25.B16, V25.B16 \
+	VTBX V25.B16, [V16.B16, V17.B16, V18.B16, V19.B16], OUT.B16 \
+	VSUB V24.B16, V25.B16, V25.B16 \
+	VTBX V25.B16, [V20.B16, V21.B16, V22.B16, V23.B16], OUT.B16
+
+// Branches to L if any value in V4, V5, V6, V30 is >= 0x40: an invalid char.
+#define CHECK64(L) \
+	VORR  V5.B16, V4.B16, V27.B16 \
+	VORR  V6.B16, V27.B16, V27.B16 \
+	VORR  V30.B16, V27.B16, V27.B16 \
+	VUSHR $6, V27.B16, V27.B16 \
+	VMOV  V27.D[0], R5 \
+	VMOV  V27.D[1], R6 \
+	ORR   R6, R5, R5 \
+	CBNZ  R5, L
+
+// Stores the 64 values v0-v3 in V4, V5, V6, V30 as 48 bytes:
+// v0<<2 | v1>>4, v1<<4 | v2>>2, v2<<6 | v3.
+#define PACK64 \
+	VUSHR $4, V5.B16, V28.B16 \
+	VSLI  $2, V4.B16, V28.B16 \
+	VUSHR $2, V6.B16, V29.B16 \
+	VSLI  $4, V5.B16, V29.B16 \
+	VSLI  $6, V6.B16, V30.B16 \
+	VST3.P [V28.B16, V29.B16, V30.B16], 48(R0)
+
+// Stores the 16 values in V4 as 12 bytes. Quanta are in dword lanes
+// [c0,c1,c2,c3]; pack pairs into 12-bit halves, then halves into a 24-bit
+// group (junk above each field), then compact with decShufN in V26.
+#define PACK16 \
+	VUSHR $8, V4.H8, V5.H8 \
+	VSLI  $6, V4.H8, V5.H8 \
+	VUSHR $16, V5.S4, V6.S4 \
+	VSLI  $12, V5.S4, V6.S4 \
+	VTBL  V26.B16, [V6.B16], V7.B16 \
+	VST1.P [V7.B8], 8(R0) \
+	VST1.P V7.S[2], 4(R0)
+
+// R2 < BLOCK chars remain: backs up to the block ending there, leaving the
+// number of chars it overlaps in R10.
+#define BACKUP(BLOCK) \
+	MOVD $BLOCK, R7 \
+	SUB  R2, R7, R7 \
+	SUB  R7, R1, R1 \
+	LSR  $2, R7, R8 \
+	ADD  R8<<1, R8, R8 \
+	SUB  R8, R0, R0 \
+	SUB  R7, R4, R4 \
+	MOVD R7, R10 \
+	MOVD $BLOCK, R2
 
 #define DECODE_NIBBLE(IN, OUT, BAD, HI, LO, TMP) \
 	VUSHR $4, IN.B16, HI.B16 \
@@ -152,60 +210,14 @@ TEXT ·decodeNEON(SB), NOSPLIT, $0-40
 deloop:
 	VLD4.P 64(R1), [V0.B16, V1.B16, V2.B16, V3.B16]
 
-	// V4 = lut[V0]
-	VTBL V0.B16, [V8.B16, V9.B16, V10.B16, V11.B16], V4.B16
-	VSUB V24.B16, V0.B16, V25.B16
-	VTBX V25.B16, [V12.B16, V13.B16, V14.B16, V15.B16], V4.B16
-	VSUB V24.B16, V25.B16, V25.B16
-	VTBX V25.B16, [V16.B16, V17.B16, V18.B16, V19.B16], V4.B16
-	VSUB V24.B16, V25.B16, V25.B16
-	VTBX V25.B16, [V20.B16, V21.B16, V22.B16, V23.B16], V4.B16
+	DECODE_BYTE(V0, V4)
+	DECODE_BYTE(V1, V5)
+	DECODE_BYTE(V2, V6)
+	DECODE_BYTE(V3, V30)
 
-	// V5 = lut[V1]
-	VTBL V1.B16, [V8.B16, V9.B16, V10.B16, V11.B16], V5.B16
-	VSUB V24.B16, V1.B16, V25.B16
-	VTBX V25.B16, [V12.B16, V13.B16, V14.B16, V15.B16], V5.B16
-	VSUB V24.B16, V25.B16, V25.B16
-	VTBX V25.B16, [V16.B16, V17.B16, V18.B16, V19.B16], V5.B16
-	VSUB V24.B16, V25.B16, V25.B16
-	VTBX V25.B16, [V20.B16, V21.B16, V22.B16, V23.B16], V5.B16
+	CHECK64(defail)
 
-	// V6 = lut[V2]
-	VTBL V2.B16, [V8.B16, V9.B16, V10.B16, V11.B16], V6.B16
-	VSUB V24.B16, V2.B16, V25.B16
-	VTBX V25.B16, [V12.B16, V13.B16, V14.B16, V15.B16], V6.B16
-	VSUB V24.B16, V25.B16, V25.B16
-	VTBX V25.B16, [V16.B16, V17.B16, V18.B16, V19.B16], V6.B16
-	VSUB V24.B16, V25.B16, V25.B16
-	VTBX V25.B16, [V20.B16, V21.B16, V22.B16, V23.B16], V6.B16
-
-	// V30 = lut[V3]
-	VTBL V3.B16, [V8.B16, V9.B16, V10.B16, V11.B16], V30.B16
-	VSUB V24.B16, V3.B16, V25.B16
-	VTBX V25.B16, [V12.B16, V13.B16, V14.B16, V15.B16], V30.B16
-	VSUB V24.B16, V25.B16, V25.B16
-	VTBX V25.B16, [V16.B16, V17.B16, V18.B16, V19.B16], V30.B16
-	VSUB V24.B16, V25.B16, V25.B16
-	VTBX V25.B16, [V20.B16, V21.B16, V22.B16, V23.B16], V30.B16
-
-	// Any value >= 0x40 (0xFF entries included) means an invalid char.
-	VORR  V5.B16, V4.B16, V27.B16
-	VORR  V6.B16, V27.B16, V27.B16
-	VORR  V30.B16, V27.B16, V27.B16
-	VUSHR $6, V27.B16, V27.B16
-	VMOV  V27.D[0], R5
-	VMOV  V27.D[1], R6
-	ORR   R6, R5, R5
-	CBNZ  R5, defail
-
-	// out0 = v0<<2 | v1>>4; out1 = v1<<4 | v2>>2; out2 = v2<<6 | v3
-	VUSHR $4, V5.B16, V28.B16
-	VSLI  $2, V4.B16, V28.B16
-	VUSHR $2, V6.B16, V29.B16
-	VSLI  $4, V5.B16, V29.B16
-	VSLI  $6, V6.B16, V30.B16
-
-	VST3.P [V28.B16, V29.B16, V30.B16], 48(R0)
+	PACK64
 
 	ADD  $64, R4
 	SUBS $64, R2, R2
@@ -214,15 +226,7 @@ deloop:
 	BGE  deloop
 
 	// 4..60 chars remain: back up to the 64-char block ending there.
-	MOVD $64, R7
-	SUB  R2, R7, R7    // chars to back up
-	SUB  R7, R1, R1
-	LSR  $2, R7, R8
-	ADD  R8<<1, R8, R8 // bytes to back up
-	SUB  R8, R0, R0
-	SUB  R7, R4, R4
-	MOVD R7, R10
-	MOVD $64, R2
+	BACKUP(64)
 	B    deloop
 
 defail:
@@ -233,7 +237,7 @@ dedone:
 	RET
 
 // func decodeNEONASCII(dst, src *byte, n int, lut *byte) int
-// n >= 16 and a multiple of 4; lut is the 128-entry LUT described above.
+// n >= 16 and a multiple of 4; lut is the 256-byte LUT, all 0xFF from 0x7F up.
 // Returns the number of src bytes consumed; writes consumed/4*3 bytes.
 TEXT ·decodeNEONASCII(SB), NOSPLIT, $0-40
 	MOVD dst+0(FP), R0
@@ -242,7 +246,9 @@ TEXT ·decodeNEONASCII(SB), NOSPLIT, $0-40
 	MOVD lut+24(FP), R3
 
 	VLD1.P 64(R3), [V8.B16, V9.B16, V10.B16, V11.B16]
+	SUB    $1, R3
 	VLD1   (R3), [V12.B16, V13.B16, V14.B16, V15.B16]
+	VMOV   ZR, V12.B[0] // the entry of chars 0..63
 	MOVD   $63, R5
 	VDUP   R5, V16.B16
 	MOVD   $0, R4
@@ -258,23 +264,9 @@ daloop:
 	DECODE_ASCII(V2, V6, V22, 2, 22)
 	DECODE_ASCII(V3, V30, V23, 3, 23)
 
-	// Any value >= 0x40 means an invalid char.
-	VORR  V5.B16, V4.B16, V27.B16
-	VORR  V6.B16, V27.B16, V27.B16
-	VORR  V30.B16, V27.B16, V27.B16
-	VUSHR $6, V27.B16, V27.B16
-	VMOV  V27.D[0], R5
-	VMOV  V27.D[1], R6
-	ORR   R6, R5, R5
-	CBNZ  R5, dadone
+	CHECK64(dadone)
 
-	VUSHR $4, V5.B16, V28.B16
-	VSLI  $2, V4.B16, V28.B16
-	VUSHR $2, V6.B16, V29.B16
-	VSLI  $4, V5.B16, V29.B16
-	VSLI  $6, V6.B16, V30.B16
-
-	VST3.P [V28.B16, V29.B16, V30.B16], 48(R0)
+	PACK64
 
 	ADD  $64, R4
 	SUBS $64, R2, R2
@@ -300,14 +292,7 @@ datloop:
 	ORR   R6, R5, R5
 	CBNZ  R5, dafail
 
-	VUSHR $8, V4.H8, V5.H8
-	VSLI  $6, V4.H8, V5.H8
-	VUSHR $16, V5.S4, V6.S4
-	VSLI  $12, V5.S4, V6.S4
-	VTBL  V26.B16, [V6.B16], V7.B16
-
-	VST1.P [V7.B8], 8(R0)
-	VST1.P V7.S[2], 4(R0)
+	PACK16
 
 	ADD  $16, R4
 	SUBS $16, R2, R2
@@ -317,15 +302,7 @@ datloop:
 
 daover:
 	// 4, 8 or 12 chars remain: back up to the 16-char block ending there.
-	MOVD $16, R7
-	SUB  R2, R7, R7
-	SUB  R7, R1, R1
-	LSR  $2, R7, R8
-	ADD  R8<<1, R8, R8
-	SUB  R8, R0, R0
-	SUB  R7, R4, R4
-	MOVD R7, R10
-	MOVD $16, R2
+	BACKUP(16)
 	B    datloop
 
 dafail:
@@ -373,14 +350,7 @@ dfloop:
 	ORR  R6, R5, R5
 	CBNZ R5, dfdone
 
-	// out0 = v0<<2 | v1>>4; out1 = v1<<4 | v2>>2; out2 = v2<<6 | v3
-	VUSHR $4, V5.B16, V28.B16
-	VSLI  $2, V4.B16, V28.B16
-	VUSHR $2, V6.B16, V29.B16
-	VSLI  $4, V5.B16, V29.B16
-	VSLI  $6, V6.B16, V30.B16
-
-	VST3.P [V28.B16, V29.B16, V30.B16], 48(R0)
+	PACK64
 
 	ADD  $64, R4
 	SUBS $64, R2, R2
@@ -405,16 +375,7 @@ dftloop:
 	ORR  R6, R5, R5
 	CBNZ R5, dffail
 
-	// Quanta are in dword lanes [c0,c1,c2,c3]; pack pairs into 12-bit
-	// halves, then halves into a 24-bit group (junk above each field).
-	VUSHR $8, V4.H8, V5.H8
-	VSLI  $6, V4.H8, V5.H8  // c_even<<6 | c_odd
-	VUSHR $16, V5.S4, V6.S4
-	VSLI  $12, V5.S4, V6.S4 // c0<<18 | c1<<12 | c2<<6 | c3
-	VTBL  V26.B16, [V6.B16], V7.B16
-
-	VST1.P [V7.B8], 8(R0)
-	VST1.P V7.S[2], 4(R0)
+	PACK16
 
 	ADD  $16, R4
 	SUBS $16, R2, R2
@@ -424,15 +385,7 @@ dftloop:
 
 dfover:
 	// 4, 8 or 12 chars remain: back up to the 16-char block ending there.
-	MOVD $16, R7
-	SUB  R2, R7, R7    // chars to back up
-	SUB  R7, R1, R1
-	LSR  $2, R7, R8
-	ADD  R8<<1, R8, R8 // bytes to back up
-	SUB  R8, R0, R0
-	SUB  R7, R4, R4
-	MOVD R7, R10
-	MOVD $16, R2
+	BACKUP(16)
 	B    dftloop
 
 dffail:
@@ -442,6 +395,11 @@ dfdone:
 	MOVD R4, ret+32(FP)
 	RET
 
+#undef BACKUP
+#undef PACK16
+#undef PACK64
+#undef CHECK64
+#undef DECODE_BYTE
 #undef DECODE_NIBBLE
 #undef DECODE_ASCII
 #undef UQSUB

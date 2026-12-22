@@ -37,12 +37,12 @@ func BenchmarkDecodeKernels(b *testing.B) {
 	want := make([]byte, len(dst))
 	decodeNEONFast(&want[0], &enc[0], n, &d.tab[0])
 	b.Run("lut128", func(b *testing.B) {
-		if decodeNEONASCII(&dst[0], &enc[0], n, &d.ascii[0]); !bytes.Equal(dst, want) {
+		if decodeNEONASCII(&dst[0], &enc[0], n, &d.lut[0]); !bytes.Equal(dst, want) {
 			b.Fatal("lut128 output differs from the nibble kernel")
 		}
 		b.SetBytes(int64(n))
 		for i := 0; i < b.N; i++ {
-			if decodeNEONASCII(&dst[0], &enc[0], n, &d.ascii[0]) != n {
+			if decodeNEONASCII(&dst[0], &enc[0], n, &d.lut[0]) != n {
 				b.Fatal("stopped early")
 			}
 		}
@@ -57,24 +57,22 @@ func BenchmarkDecodeKernels(b *testing.B) {
 	})
 }
 
-// Alphabets below 0x7F take the 128-entry LUT kernel; any char from 0x7F
-// up needs the 256-byte LUT and its 64-char blocks.
-func TestDecoderKernelChoice(t *testing.T) {
+// Alphabets below 0x7F take 16-char blocks; any char from 0x7F up needs
+// the whole 256-byte LUT and its 64-char blocks.
+func TestDecoderBlock(t *testing.T) {
 	for _, c := range []struct {
 		alpha string
-		asc   bool
-		min   int
+		block int
 	}{
-		{StdAlphabet, false, 16},
-		{StdAlphabet[:62] + "~!", true, 16},
-		{StdAlphabet[:62] + "!\x7f", false, 64},
-		{StdAlphabet[:62] + "\x80\xff", false, 64},
+		{StdAlphabet, 16},
+		{StdAlphabet[:62] + "~!", 16},
+		{StdAlphabet[:62] + "!\x7f", 64},
+		{StdAlphabet[:62] + "\x80\xff", 64},
 	} {
 		var a [64]byte
 		copy(a[:], c.alpha)
-		d := NewDecoder(&a)
-		if d.asc != c.asc || d.MinDecode() != c.min {
-			t.Errorf("%q: asc=%v MinDecode=%d, want %v %d", c.alpha[62:], d.asc, d.MinDecode(), c.asc, c.min)
+		if got := NewDecoder(&a).MinDecode(); got != c.block {
+			t.Errorf("%q: MinDecode = %d, want %d", c.alpha[62:], got, c.block)
 		}
 	}
 }
