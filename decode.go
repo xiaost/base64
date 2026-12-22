@@ -1,7 +1,6 @@
 package base64
 
 import (
-	"bytes"
 	"slices"
 	"unsafe"
 )
@@ -21,16 +20,16 @@ func (e *Encoding) Decode(dst, src []byte) (n int, err error) {
 	}
 	// Keep a final padded quantum out of the kernel for decodeFinal.
 	end := len(src)
-	if e.pad != NoPadding && rune(src[end-1]) == e.pad {
+	if rune(src[end-1]) == e.pad {
 		end = (end - 1) &^ 3
 	}
 	nd, ns := e.dec.Decode(dst, src[:end])
-	if ns == len(src) {
-		return nd, nil
-	}
 	if len(src)-ns >= e.dec.MinDecode() {
 		// Substantial remainder: maybe stopped by a newline.
 		nd, ns = e.decodeSIMD(dst, src, nd, ns)
+	}
+	if ns == len(src) {
+		return nd, nil
 	}
 	if len(src)-ns <= 4 {
 		if d, ok := e.decodeFinal(dst[nd:], src[ns:]); ok {
@@ -39,10 +38,8 @@ func (e *Encoding) Decode(dst, src []byte) (n int, err error) {
 	}
 	n, err = e.std.Decode(dst[nd:], src[ns:])
 	n += nd
-	if err != nil {
-		if pos, ok := err.(CorruptInputError); ok {
-			err = CorruptInputError(int64(pos) + int64(ns))
-		}
+	if pos, ok := err.(CorruptInputError); ok {
+		err = pos + CorruptInputError(ns)
 	}
 	return n, err
 }
@@ -58,64 +55,32 @@ func startsInside(dst, src []byte) bool {
 	return d > s && d < s+uintptr(len(src))
 }
 
-// nlWin bounds the search for a newline after a kernel stop: the byte
-// that stopped the kernel lies within one block (at most 64 chars), so
-// a newline past that distance was not the reason it stopped.
-const nlWin = 68
-
 // decodeSIMD picks up after the caller's kernel call stopped with a
-// substantial remainder, re-entering the kernel across runs of newlines
-// at 4-char quantum boundaries (line-wrapped base64: PEM, MIME). Plain
-// alphabet quanta between a kernel stop and the newline are decoded
-// scalar. It only ever consumes whole quanta of plain alphabet chars
-// and the newlines between them, so the stdlib decodes the remainder
-// src[ns:] exactly as it would have in place.
+// substantial remainder. It decodes the plain quanta before the one that
+// stopped the kernel and, if that one starts with newlines (line-wrapped
+// base64: PEM, MIME), skips them and re-enters the kernel. It only ever
+// consumes whole quanta of plain alphabet chars and the newlines between
+// them, so the stdlib decodes the remainder src[ns:] exactly as it would
+// have in place.
 func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
-	minDecode := e.dec.MinDecode()
 	stalls := 0
-	last := 0 // newline offset found by the previous scan
-	s := ns   // progress of the kernel call just made by the caller
-	for {
-		// The kernel stopped: dst full or a block holding a byte it
-		// can't decode. Anything but a newline at a quantum boundary
-		// is left to the stdlib. Wrapped lines that are a multiple of
-		// the block size stop right at the newline; skip the scan then.
-		w := src[ns:min(ns+nlWin, len(src))]
-		q := 0
-		if w[0] != '\n' && w[0] != '\r' {
-			// Fixed-width lines put the newline where the last scan
-			// found it. Only a scan proves no newline comes earlier;
-			// the bridge below handles one that does.
-			if q = last; q >= len(w) || (w[q] != '\n' && w[q] != '\r') {
-				q = bytes.IndexByte(w, '\n')
-				if r := bytes.IndexByte(w, '\r'); r >= 0 && (q < 0 || r < q) {
-					q = r
-				}
-				if q < 0 || q%4 != 0 {
-					return nd, ns
-				}
-				last = q
-			}
-		}
+	line := 0 // start of the current line
+	s := ns   // progress of the last kernel call
+	for len(src)-ns >= e.dec.MinDecode() {
 		// Lines shorter than a kernel block make no SIMD progress;
 		// after two stalled rounds hand the rest to the stdlib.
 		if s > 0 {
 			stalls = 0
 		} else if stalls++; stalls == 2 {
-			return nd, ns
+			break
 		}
-		// Bridge the quanta between the stop and the newline, but only
-		// whole quanta of plain alphabet chars: a padded quantum decodes
-		// differently when followed by more data ("trailing garbage"),
-		// so it must stay in the stdlib tail with everything after it.
-		for i := 0; i+4 <= q; i += 4 {
-			v0, v1, v2, v3 := e.dmap[w[i]], e.dmap[w[i+1]], e.dmap[w[i+2]], e.dmap[w[i+3]]
+		// Only plain quanta: a padded one decodes differently when
+		// followed by more data ("trailing garbage"), so it must stay in
+		// the stdlib tail with everything after it.
+		for len(src)-ns >= 4 {
+			q := src[ns : ns+4]
+			v0, v1, v2, v3 := e.dmap[q[0]], e.dmap[q[1]], e.dmap[q[2]], e.dmap[q[3]]
 			if v0|v1|v2|v3 >= 0x40 {
-				if w[i] != '\n' && w[i] != '\r' {
-					return nd, ns
-				}
-				// A newline before the predicted one, at a quantum
-				// boundary: exactly where a scan would have stopped.
 				break
 			}
 			// Highest index first on the re-sliced dst: a too-short dst
@@ -128,21 +93,30 @@ func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
 			nd += 3
 			ns += 4
 		}
-		for ns < len(src) && (src[ns] == '\n' || src[ns] == '\r') {
+		end := ns // of the current line, if a newline follows
+		for ns < len(src) && isNewline(src[ns]) {
 			ns++
 		}
-		if len(src)-ns < minDecode {
-			return nd, ns
+		if ns == end {
+			break
 		}
+		// Lines mostly share one width: end the kernel's input at the
+		// newline expected there, so that it decodes the line's last
+		// quanta instead of rejecting a block that crosses the newline.
+		in := src[ns:]
+		if w := end - line; w < len(in) && isNewline(in[w]) {
+			in = in[:w]
+		}
+		line = ns
 		var d int
-		d, s = e.dec.Decode(dst[nd:], src[ns:])
+		d, s = e.dec.Decode(dst[nd:], in)
 		nd += d
 		ns += s
-		if len(src)-ns < minDecode {
-			return nd, ns
-		}
 	}
+	return nd, ns
 }
+
+func isNewline(c byte) bool { return c == '\n' || c == '\r' }
 
 // decodeFinal decodes src, the last at most 4 chars of the input, if
 // the stdlib would decode it as a final quantum without error: 4
@@ -151,17 +125,15 @@ func (e *Encoding) decodeSIMD(dst, src []byte, nd, ns int) (int, int) {
 // (and any panic for a short dst) to the stdlib.
 func (e *Encoding) decodeFinal(dst, src []byte) (int, bool) {
 	switch len(src) {
-	case 0:
-		return 0, true
 	case 2, 3:
 		if e.pad != NoPadding {
 			return 0, false
 		}
 	case 4:
 		// A pad char that is also in the alphabet decodes as data.
-		if e.pad != NoPadding && rune(src[3]) == e.pad && e.dmap[src[3]] == 0xFF {
+		if rune(src[3]) == e.pad && e.dmap[src[3]] == 0xFF {
 			src = src[:3]
-			if rune(src[2]) == e.pad && e.dmap[src[2]] == 0xFF {
+			if rune(src[2]) == e.pad {
 				src = src[:2]
 			}
 		}
